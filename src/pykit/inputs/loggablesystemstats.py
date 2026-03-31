@@ -26,12 +26,12 @@ class LoggedSystemStats:
         table.put("SerialNumber", getSerialNumber())
         table.put("Comments", getComments())
         table.put("TeamNumber", getTeamNumber())
-        table.put("FPGAButton", getFPGAButton()[0])
-        table.put("SystemActive", getSystemActive()[0])
-        table.put("BrownedOut", getBrownedOut()[0])
+        table.put("FPGAButton", getFPGAButton()[0] == 1)
+        table.put("SystemActive", getSystemActive()[0] == 1)
+        table.put("BrownedOut", getBrownedOut()[0] == 1)
         table.put("CommsDisabledCount", getCommsDisableCount()[0])
-        table.put("RSLState", getRSLState()[0])
-        table.put("SystemTimeValid", getSystemTimeValid()[0])
+        table.put("RSLState", getRSLState()[0] == 1)
+        table.put("SystemTimeValid", getSystemTimeValid()[0] == 1)
 
         ntClientsTable = table.getSubTable("NTClients")
 
