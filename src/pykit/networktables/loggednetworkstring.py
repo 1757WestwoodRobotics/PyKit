@@ -4,20 +4,25 @@ from pykit.networktables.loggednetworkvalue import LoggedNetworkValue
 
 class LoggedNetworkString(LoggedNetworkValue[str, StringEntry]):
     """
-    A loggable network value for strings.
+    Loggable NetworkTables string entry with automated log recording and replay support.
 
-    This class provides a convenient way to interact with string values
-    on NetworkTables while ensuring they are properly logged and replayed.
+    Example:
+        >>> state_msg = LoggedNetworkString("/SmartDashboard/RobotState", defaultValue="IDLE")
+        >>> current_msg = state_msg.value
     """
 
-    def __init__(self, key, defaultValue: str = "") -> None:
+    def __init__(self, key: str, defaultValue: str = "") -> None:
         """
-        Initializes a LoggedNetworkString.
+        Initializes a `LoggedNetworkString`.
 
-        :param key: The NetworkTables key.
-        :param defaultValue: The default value to use if the key is not present.
+        :param key: NetworkTables topic key string.
+        :param defaultValue: Default fallback string value.
+
+        Example:
+            >>> str_input = LoggedNetworkString("/SmartDashboard/SelectedStrategy", "Default")
         """
         self._entry = (
             NetworkTableInstance.getDefault().getStringTopic(key).getEntry(defaultValue)
         )
         super().__init__(key, defaultValue)
+

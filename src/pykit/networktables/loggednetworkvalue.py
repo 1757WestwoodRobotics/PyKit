@@ -24,10 +24,11 @@ V = TypeVar("V", bound=NTEntry)
 
 class LoggedNetworkValue(LoggedNetworkInput, Generic[T, V]):
     """
-    A generic base class for loggable NetworkTables values.
+    Generic base class for NetworkTables input topics that support automated logging and replay.
 
-    This class provides a common framework for handling different types of
-    NetworkTables entries that need to be logged and replayed.
+    Example:
+        >>> num_input = LoggedNetworkNumber("/SmartDashboard/TargetDistance", defaultValue=5.0)
+        >>> current_val = num_input.value
     """
 
     _value: T
@@ -36,10 +37,10 @@ class LoggedNetworkValue(LoggedNetworkInput, Generic[T, V]):
 
     def __init__(self, key: str, defaultValue: T) -> None:
         """
-        Initializes a LoggedNetworkValue.
+        Initializes a `LoggedNetworkValue` instance.
 
-        :param key: The NetworkTables key.
-        :param defaultValue: The default value.
+        :param key: NetworkTables topic key.
+        :param defaultValue: Default fallback value.
         """
         self._key = key
         self._value = defaultValue
@@ -51,60 +52,60 @@ class LoggedNetworkValue(LoggedNetworkInput, Generic[T, V]):
 
     def __call__(self) -> T:
         """
-        Allows the object to be called to retrieve its value.
+        Allows calling the object instance directly to retrieve its value.
 
-        :return: The current value.
+        :return: Current value of type `T`.
         """
         return self.value
 
     @property
     def value(self) -> T:
-        """The current value of the network entry."""
+        """The current value of the NetworkTables entry."""
         return self._value
 
     @value.setter
     def value(self, value: T) -> None:
         """
-        Sets the value of the network entry.
+        Sets the current value of the network entry.
 
-        :param value: The new value.
+        :param value: New value of type `T`.
         """
         self._value = value
 
     def setDefault(self, defaultValue: T) -> None:
         """
-        Sets the default value for the network entry.
+        Sets the default fallback value for the NetworkTables entry.
 
-        :param defaultValue: The new default value.
+        :param defaultValue: New default value.
         """
         self._defaultValue = defaultValue
 
-    def toLog(self, table: LogTable, prefix: str):
+    def toLog(self, table: LogTable, prefix: str) -> None:
         """
-        Logs the current value to the log table.
+        Logs the current value to the frame `LogTable`.
 
-        :param table: The log table.
-        :param prefix: The prefix for the log entry.
+        :param table: Target `LogTable`.
+        :param prefix: Log key prefix string.
         """
         table.put(f"{prefix}/{LoggedNetworkInput.removeSlash(self._key)}", self._value)
 
-    def fromLog(self, table: LogTable, prefix: str):
+    def fromLog(self, table: LogTable, prefix: str) -> None:
         """
-        Loads the value from the log table.
+        Reads the value from the `LogTable` during replay mode.
 
-        :param table: The log table.
-        :param prefix: The prefix for the log entry.
+        :param table: Source `LogTable`.
+        :param prefix: Log key prefix string.
         """
         self._value = table.get(
             f"{prefix}/{LoggedNetworkInput.removeSlash(self._key)}",
             self._defaultValue,
         )
 
-    def periodic(self):
+    def periodic(self) -> None:
         """
-        Updates the value periodically. In normal mode, it reads from NetworkTables.
-        In replay mode, it relies on `fromLog` to update the value.
+        Periodically reads from NetworkTables in live mode, or loads stored values in replay mode.
         """
         if not Logger.isReplay():
             self._value = self._entry.get(self._defaultValue)
         Logger.processInputs(self.prefix, self)
+

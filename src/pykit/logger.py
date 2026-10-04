@@ -77,57 +77,86 @@ class Logger:
     dashboardInputs: list[LoggedNetworkInput] = []
 
     @classmethod
-    def setReplaySource(cls, replaySource: LogReplaySource):
+    def setReplaySource(cls, replaySource: LogReplaySource) -> None:
         """
-        Sets the replay source for the logger.
+        Sets the log replay source for replaying logged robot runs.
 
-        :param replaySource: The `LogReplaySource` to use for replaying data.
+        When set, PyKit operates in replay mode, reading inputs from the replay
+        source file instead of live hardware sensors.
+
+        :param replaySource: The `LogReplaySource` instance (e.g. `WPILOGReader`) to read log entries from.
+
+        Example:
+            >>> log_path = os.path.abspath("pyLogs/pykit_2026.wpilog")
+            >>> Logger.setReplaySource(WPILOGReader(log_path))
         """
         cls.replaySource = replaySource
 
     @classmethod
     def isReplay(cls) -> bool:
         """
-        Checks if the logger is currently in replay mode.
+        Checks whether the logger is currently running in replay mode.
 
-        :return: True if in replay mode, False otherwise.
+        :return: True if a replay source has been configured, False if running on live hardware or simulation.
+
+        Example:
+            >>> if Logger.isReplay():
+            ...     print("Running in replay mode")
         """
         return cls.replaySource is not None
 
     @classmethod
-    def recordOutput(cls, key: str, value: Any, unit: Optional[str] = None):
+    def recordOutput(cls, key: str, value: Any, unit: Optional[str] = None) -> None:
         """
-        Records an output value to the log table.
-        This is only active when not in replay mode.
+        Records an output value to the active log table (`/RealOutputs` or `/ReplayOutputs`).
 
-        :param key: The key under which to record the value.
-        :param value: The value to record.
+        This method is used to record user-defined telemetry data, setpoints, odometry trajectories,
+        and debug metrics.
+
+        :param key: The log key under which to store the value (e.g., `"Drive/LeftSetpoint"`, `"Odometry/Robot"`).
+        :param value: The value to record (supports primitives, lists, strings, and WPILib structs).
+        :param unit: Optional unit of measurement string (e.g., `"volts"`, `"rad/s"`).
+
+        Example:
+            >>> Logger.recordOutput("Drive/LeftSetpoint", 12.5, unit="rad/s")
+            >>> Logger.recordOutput("Odometry/Trajectory", activePath)
         """
         if cls.running:
             cls.outputTable.put(key, value, unit=unit)
 
     @classmethod
-    def recordMetadata(cls, key: str, value: str):
+    def recordMetadata(cls, key: str, value: str) -> None:
         """
-        Records metadata information.
-        This is only active when not in replay mode.
+        Records robot run metadata (e.g., robot name, Git commit hash, deploy host).
 
-        :param key: The key for the metadata.
-        :param value: The metadata value.
+        Metadata entries are logged once at startup into `/RealMetadata` or `/ReplayMetadata`.
+
+        :param key: Metadata key string (e.g., `"Git Hash"`, `"Deploy Host"`).
+        :param value: Metadata value string.
+
+        Example:
+            >>> Logger.recordMetadata("Robot", "DiffDrive")
+            >>> Logger.recordMetadata("Git Hash", deploy_config.get("git-hash", ""))
         """
         if not cls.isReplay():
             cls.metadata[key] = value
 
     @classmethod
-    def processInputs(cls, prefix: str, inputs):
+    def processInputs(cls, prefix: str, inputs: Any) -> None:
         """
-        Processes an I/O object, either by logging its state or by updating it from the log.
+        Processes an I/O inputs object for hardware isolation.
 
-        In normal mode, it calls 'toLog' on the inputs object to record its state.
-        In replay mode, it calls 'fromLog' on the inputs object to update its state from the log.
+        In normal/simulation mode, calls `inputs.toLog(table, prefix)` to log sensor readings.
+        In replay mode, calls `inputs.fromLog(table, prefix)` to replay stored sensor readings.
 
-        :param prefix: The prefix for the log entries.
-        :param inputs: The I/O object to process.
+        :param prefix: The log key prefix for the I/O object (e.g., `"Drive"`, `"Drive/Gyro"`).
+        :param inputs: The I/O inputs dataclass instance decorated with `@autolog`.
+
+        Example:
+            >>> class Drive(Subsystem):
+            ...     def periodic(self) -> None:
+            ...         self.io.updateInputs(self.inputs)
+            ...         Logger.processInputs("Drive", self.inputs)
         """
         if cls.running:
             if cls.isReplay():
@@ -136,27 +165,45 @@ class Logger:
                 inputs.toLog(cls.entry, prefix)
 
     @classmethod
-    def addDataReciever(cls, reciever: LogDataReciever):
+    def addDataReciever(cls, reciever: LogDataReciever) -> None:
         """
-        Adds a data receiver to the logger.
+        Adds a data receiver backend to consume logged data tables every cycle.
 
-        :param reciever: The `LogDataReciever` to add.
+        :param reciever: An instance of `LogDataReciever` (e.g., `WPILOGWriter`, `NT4Publisher`).
+
+        Example:
+            >>> Logger.addDataReciever(NT4Publisher(actLikeAKit=True))
+            >>> Logger.addDataReciever(WPILOGWriter())
         """
         cls.dataRecievers.append(reciever)
 
     @classmethod
-    def registerDashboardInput(cls, dashboardInput: LoggedNetworkInput):
+    def registerDashboardInput(cls, dashboardInput: LoggedNetworkInput) -> None:
         """
-        Registers a dashboard input for periodic updates.
+        Registers a NetworkTables dashboard input for automatic periodic updates.
 
-        :param dashboardInput: The `LoggedNetworkInput` to register.
+        :param dashboardInput: The `LoggedNetworkInput` instance to update periodically.
+
+        Example:
+            >>> auto_chooser = LoggedDashboardChooser("Auto Routine")
+            >>> Logger.registerDashboardInput(auto_chooser)
         """
         cls.dashboardInputs.append(dashboardInput)
 
     @classmethod
-    def start(cls):
+    def start(cls) -> None:
         """
-        Starts the logger. This initializes logging or replay and sets up the necessary tables.
+        Initializes and starts the logging framework.
+
+        Sets up metadata tables, output subtables, console redirection, and time sources.
+        Should be called in the robot constructor or `robotInit()`.
+
+        Example:
+            >>> class MyRobot(LoggedRobot):
+            ...     def __init__(self):
+            ...         super().__init__()
+            ...         Logger.addDataReciever(WPILOGWriter())
+            ...         Logger.start()
         """
         if not cls.running:
             cls.running = True
@@ -200,14 +247,14 @@ class Logger:
             cls.periodicBeforeUser()
 
     @classmethod
-    def startReciever(cls):
-        """Starts all registered data receivers."""
+    def startReciever(cls) -> None:
+        """Starts all registered data receivers (e.g. opens log files and NetworkTables topics)."""
         for reciever in cls.dataRecievers:
             reciever.start()
 
     @classmethod
-    def end(cls):
-        """Stops the logger and all data receivers, and performs necessary cleanup."""
+    def end(cls) -> None:
+        """Stops the logger and all registered data receivers, releasing resources and files."""
         if cls.running:
             cls.running = False
             print("Logger ended")
@@ -240,23 +287,22 @@ class Logger:
     @classmethod
     def getTimestamp(cls) -> int:
         """
-        Returns the current timestamp for logging.
-        In replay mode, it gets the timestamp from the log entry.
-        In normal mode, it gets the current FPGA timestamp.
+        Gets the current timestamp for logging in microseconds.
 
-        :return: The current timestamp in microseconds.
+        In replay mode, returns the timestamp of the active replay frame.
+        In normal mode, returns the current FPGA hardware timestamp.
+
+        :return: Current timestamp in microseconds.
         """
         if cls.isReplay():
             return cls.entry.getTimestamp()
-        # RobotController.getFPGATime may be untyped; ensure int
         return int(RobotController.getFPGATime())
 
     @classmethod
-    def periodicBeforeUser(cls):
+    def periodicBeforeUser(cls) -> None:
         """
-        Called periodically before the user's robot code.
-        This method updates the log table with new data, either from the replay source
-        or from the live robot hardware.
+        Executes pre-user code logging operations (updates log timestamps and dashboard inputs).
+        Automatically invoked by `LoggedRobot`.
         """
         cls.cycleCount += 1
         if cls.running:
@@ -304,14 +350,13 @@ class Logger:
             )
 
     @classmethod
-    def periodicAfterUser(cls, userCodeLength: int, periodicBeforeLength: int):
+    def periodicAfterUser(cls, userCodeLength: int, periodicBeforeLength: int) -> None:
         """
-        Called periodically after the user's robot code.
-        This method finalizes the log entry for the current cycle by recording outputs,
-        performance data, and then sends the log table to all registered receivers.
+        Executes post-user code logging operations (saves driver station stats, auto-logged outputs,
+        and dispatches the log table to all registered receivers). Automatically invoked by `LoggedRobot`.
 
-        :param userCodeLength: The execution time of the user's code in microseconds.
-        :param periodicBeforeLength: The execution time of the `periodicBeforeUser` method in microseconds.
+        :param userCodeLength: User code execution duration in microseconds.
+        :param periodicBeforeLength: Pre-user logging execution duration in microseconds.
         """
         if cls.running:
             dsStart = RobotController.getFPGATime()
@@ -363,4 +408,5 @@ class Logger:
 
             # Send log table to all receivers (file writer, NetworkTables, etc.)
             for reciever in cls.dataRecievers:
-                reciever.putTable(LogTable.clone(cls.entry))
+                reciever.putTable(cls.entry)
+

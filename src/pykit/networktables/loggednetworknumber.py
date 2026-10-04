@@ -4,20 +4,25 @@ from pykit.networktables.loggednetworkvalue import LoggedNetworkValue
 
 class LoggedNetworkNumber(LoggedNetworkValue[float, DoubleEntry]):
     """
-    A loggable network value for numbers (doubles).
+    Loggable NetworkTables number (double) entry with automated log recording and replay support.
 
-    This class provides a convenient way to interact with numeric values
-    on NetworkTables while ensuring they are properly logged and replayed.
+    Example:
+        >>> kP = LoggedNetworkNumber("/SmartDashboard/Drive/kP", defaultValue=0.5)
+        >>> current_kp = kP.value
     """
 
-    def __init__(self, key, defaultValue: float = 0.0) -> None:
+    def __init__(self, key: str, defaultValue: float = 0.0) -> None:
         """
-        Initializes a LoggedNetworkNumber.
+        Initializes a `LoggedNetworkNumber`.
 
-        :param key: The NetworkTables key.
-        :param defaultValue: The default value to use if the key is not present.
+        :param key: NetworkTables topic key string (e.g. `"/SmartDashboard/FlywheelRPM"`).
+        :param defaultValue: Default fallback float value if key is not set on NetworkTables.
+
+        Example:
+            >>> rpm_input = LoggedNetworkNumber("/SmartDashboard/FlywheelRPM", 3000.0)
         """
         self._entry = (
             NetworkTableInstance.getDefault().getDoubleTopic(key).getEntry(defaultValue)
         )
         super().__init__(key, defaultValue)
+

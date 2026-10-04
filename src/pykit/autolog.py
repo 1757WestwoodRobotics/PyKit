@@ -37,19 +37,33 @@ class AutoLogInputManager:
         return cls.logged_classes
 
 
+class MemberSpec:
+    __slots__ = ("name", "is_method", "log_type", "key", "custom_type", "unit", "unbound_callable")
+
+    def __init__(
+        self,
+        name: str,
+        is_method: bool,
+        log_type: typing.Optional[LogValue.LoggableType],
+        key: str,
+        custom_type: str,
+        unit: typing.Optional[str],
+        unbound_callable: typing.Any = None,
+    ):
+        self.name = name
+        self.is_method = is_method
+        self.log_type = log_type
+        self.key = key
+        self.custom_type = custom_type
+        self.unit = unit
+        self.unbound_callable = unbound_callable
+
+
 class AutoLogOutputManager:
     """A manager class for handling automatic logging of output members (fields/methods)."""
 
-    # Stores a dictionary where keys are class types and values are lists of
-    # dictionaries, each representing a decorated member.
-    # Each member dictionary contains:
-    #   'name': str (name of the field or method)
-    #   'is_method': bool (True if it's a method, False if it's a field)
-    #   'log_type': LogValue.LoggableType (the type to log as)
-    #   'custom_type': str (optional custom type string)
-    #   'unit': str (optional unit string)
     logged_members: typing.Dict[
-        typing.Type, typing.List[typing.Dict[str, typing.Any]]
+        typing.Type, typing.List[MemberSpec]
     ] = {}
 
     root_cache: typing.List[typing.Any] = []
@@ -58,42 +72,24 @@ class AutoLogOutputManager:
     def publish_all(cls, table: LogTable, root_instance=None):
         """
         Publishes all registered members of all registered class instances.
-
-        This method scans for all instances of classes registered with `autologgable_output`
-        and publishes their decorated members to the provided LogTable. It also handles
-        caching of root instances to avoid redundant garbage collection scans.
-
-        :param table: The LogTable to publish data to.
-        :param root_instance: An optional list of root instances to start publishing from.
-                              If None, it scans for all instances of registered classes.
         """
-        # Build root instance list from cache or by scanning for registered class instances
         if root_instance is None:
             if cls.root_cache:
                 root_instance = cls.root_cache
             else:
                 root_instance = []
                 for clS in cls.logged_members:
-                    # At runtime, find all instances that exist of registered classes
                     for instance in gc.get_referrers(clS):
                         if instance.__class__ == clS:
                             root_instance.append(instance)
                 cls.root_cache = root_instance
 
-        # Publish each instance and recurse into nested autologged objects
         for instance in root_instance:
             cls.publish(instance, table)
-            if (
-                hasattr(instance, "_do_autolog")
-                and getattr(instance, "_do_autolog")
-                and hasattr(instance, "__dict__")
-                and not isinstance(instance, staticmethod)
-            ):
-                # Recursively publish sub-members for classes marked for autolog
-                vals = list(instance.__dict__.values())
-                if instance in vals:
-                    vals.remove(instance)  # Avoid infinite recursion
-                cls.publish_all(table, vals)
+            if getattr(instance, "_do_autolog", False) and hasattr(instance, "__dict__"):
+                for val in instance.__dict__.values():
+                    if val is not instance and getattr(val, "_do_autolog", False):
+                        cls.publish(val, table)
 
     @classmethod
     def register_member(
@@ -106,69 +102,55 @@ class AutoLogOutputManager:
         custom_type: str = "",
         unit: typing.Optional[str] = None,
     ):
-        """
-        Registers a member (field or method) of a class for automatic output logging.
-
-        :param class_type: The class to which the member belongs.
-        :param member_name: The name of the member (field or method).
-        :param is_method: True if the member is a method, False otherwise.
-        :param log_type: The `LogValue.LoggableType` to log the member as.
-        :param key: The key to use for logging. Defaults to the member name.
-        :param custom_type: A custom type string for the log entry.
-        :param unit: The unit string for the log entry.
-        """
         if class_type not in cls.logged_members:
             cls.logged_members[class_type] = []
-        cls.logged_members[class_type].append(
-            {
-                "name": member_name,
-                "is_method": is_method,
-                "log_type": log_type,
-                "key": key,
-                "custom_type": custom_type,
-                "unit": unit,
-            }
+            cls.root_cache.clear()
+
+        unbound = getattr(class_type, member_name, None) if is_method else None
+        member_spec = MemberSpec(
+            member_name,
+            is_method,
+            log_type,
+            key or member_name,
+            custom_type,
+            unit,
+            unbound,
         )
+        cls.logged_members[class_type].append(member_spec)
 
     @classmethod
     def publish(cls, instance: typing.Any, table: LogTable):
         """
         Publishes the values of all registered members of an instance to a LogTable.
-
-        :param instance: The instance whose members are to be published.
-        :param table: The LogTable to publish data to.
         """
         class_type = type(instance)
-        if class_type in cls.logged_members:
-            for member_info in cls.logged_members[class_type]:
-                member_name = member_info["name"]
-                is_method = member_info["is_method"]
-                log_type = member_info["log_type"]
-                custom_type = member_info["custom_type"]
-                unit = member_info["unit"]
+        members = cls.logged_members.get(class_type)
+        if members is None:
+            return
 
-                key = member_info["key"] or member_name
-
-                # Get the value from the instance (call if method, access if field)
-                value = None
-                if is_method:
-                    value = getattr(instance, member_name)()
+        for member_spec in members:
+            if member_spec.is_method:
+                if member_spec.unbound_callable is not None:
+                    value = member_spec.unbound_callable(instance)
                 else:
-                    value = getattr(instance, member_name)
+                    value = getattr(instance, member_spec.name)()
+            else:
+                value = getattr(instance, member_spec.name)
 
-                # Handle WPILib struct types specially
-                if hasattr(value, "WPIStruct") or (
-                    hasattr(value, "__iter__")
-                    and len(value) > 0
-                    and hasattr(value[0], "WPIStruct")
-                ):
-                    table.put(key, value)
+            if hasattr(value, "WPIStruct") or (
+                hasattr(value, "__iter__")
+                and len(value) > 0
+                and hasattr(value[0], "WPIStruct")
+            ):
+                table.put(member_spec.key, value)
+            else:
+                if member_spec.log_type is not None:
+                    log_value = LogValue.withType(
+                        member_spec.log_type, value, member_spec.custom_type, member_spec.unit
+                    )
                 else:
-                    # Wrap value in LogValue and override type if specified
-                    log_value = LogValue(value, custom_type, unit)
-                    if log_type is not None:
-                        log_value.log_type = log_type
-                    table.putValue(key, log_value)
+                    log_value = LogValue(value, member_spec.custom_type, member_spec.unit)
+                table.putValue(member_spec.key, log_value)
 
 
 def autolog_output(
@@ -178,31 +160,31 @@ def autolog_output(
     unit: typing.Optional[str] = None,
 ):
     """
-    A decorator for methods or fields in a class to automatically log their output.
+    Method decorator that marks a getter method or field to be automatically logged every cycle.
 
-    Usage:
-        @autologgable_output
-        class MyComponent:
-            my_value = 5
+    Must be used inside a class decorated with `@autologgable_output`.
 
-            @autolog_output("MyValue")
-            def get_my_value(self):
-                return self.my_value
+    :param key: The log key under which the return value will be stored (e.g., `"Odometry/Robot"`).
+    :param log_type: Optional explicit `LogValue.LoggableType`. If None, type is inferred.
+    :param custom_type: Optional custom type string (e.g., for WPILib structs).
+    :param unit: Optional unit of measurement string.
 
-    :param key: The key to use for logging the member's value.
-    :param log_type: The `LogValue.LoggableType` to log the value as. If None, it's inferred.
-    :param custom_type: A custom type string for the log entry.
-    :param unit: The unit string for the log entry.
-    :return: A decorator function.
+    :return: The decorated method.
+
+    Example:
+        >>> @autologgable_output
+        ... class Drive(Subsystem):
+        ...     @autolog_output(key="Odometry/Robot")
+        ...     def getPose(self) -> Pose2d:
+        ...         return self.poseEstimator.getEstimatedPosition()
+        ...
+        ...     @autolog_output(key="Drive/LeftVelocity", unit="m/s")
+        ...     def getLeftVelocity(self) -> float:
+        ...         return self.inputs.leftVelocityRadPerSec * kWheelRadius
     """
 
     def decorator(member: typing.Any):
-        # This part is tricky because Python decorators for methods/fields
-        # don't directly give you the class at definition time.
-        # We'll store a temporary attribute and process it in a class decorator.
         if inspect.isfunction(member):
-            # It's a method
-            print(f"[AugoLogOutput] DEBUG: Setting up log for {key}")
             typing.cast(_HasAutoLogInfo, member)._autolog_output_info = {
                 "is_method": True,
                 "log_type": log_type,
@@ -211,18 +193,8 @@ def autolog_output(
                 "unit": unit,
             }
         else:
-            # It's a field (this case is harder to handle directly with a decorator
-            # on the field itself, usually done via a class decorator or metaclass)
-            # For now, we'll assume it's a method or a property-like descriptor.
-            # If it's a simple field, the class decorator approach is more robust.
-            # Let's assume for now that direct field decoration will be handled
-            # by a class decorator that scans for these attributes.
-            # For direct field decoration, we might need a descriptor.
-            # For simplicity, let's focus on methods first, or assume a class
-            # decorator will pick up field annotations.
-            # For now, let's make it work for methods and properties.
             typing.cast(_HasAutoLogInfo, member)._autolog_output_info = {
-                "is_method": False,  # This will be true for properties too
+                "is_method": False,
                 "log_type": log_type,
                 "custom_type": custom_type,
                 "key": key,
@@ -235,11 +207,22 @@ def autolog_output(
 
 def autologgable_output(cls):
     """
-    A class decorator that scans for methods/fields decorated with @autolog_output
-    and registers them with AutoLogOutputManager.
+    Class decorator that registers a class (e.g. Subsystem) for automatic output logging.
+
+    Scans the class for methods decorated with `@autolog_output` and registers them with `AutoLogOutputManager`.
 
     :param cls: The class to decorate.
     :return: The decorated class.
+
+    Example:
+        >>> @autologgable_output
+        ... class Drive(Subsystem):
+        ...     def __init__(self, io: DriveIO):
+        ...         self.io = io
+        ...
+        ...     @autolog_output(key="Drive/LeftPosition")
+        ...     def getLeftPosition(self) -> float:
+        ...         return self.inputs.leftPositionRad * kWheelRadius
     """
     for name in dir(cls):
         member = getattr(cls, name)
@@ -263,32 +246,43 @@ def autologgable_output(cls):
 
 def autolog(cls=None, /):
     """
-    A class decorator that adds 'toLog' and 'fromLog' methods to a dataclass for automatic logging.
+    Class decorator that automatically generates `toLog` and `fromLog` methods for a dataclass.
 
-    The 'toLog' method serializes the dataclass fields to a LogTable.
-    The 'fromLog' method deserializes the data from a LogTable into the dataclass fields.
+    Enables seamless serialization and deserialization of hardware inputs and telemetry dataclasses
+    to and from a `LogTable`.
 
-    This decorator is designed to be used with dataclasses and supports nested dataclasses
-    decorated with @autolog.
+    :param cls: The dataclass to decorate.
+    :return: The decorated dataclass with `toLog` and `fromLog` injected.
 
-    :param cls: The class to decorate.
-    :return: The decorated class or a wrapper function.
+    Example:
+        >>> @autolog
+        ... @dataclass
+        ... class DriveIOInputs:
+        ...     leftPositionRad: float = 0.0
+        ...     leftVelocityRadPerSec: float = 0.0
+        ...     leftAppliedVolts: float = 0.0
+        ...     leftCurrentAmps: list[float] = field(default_factory=list)
+        >>>
+        >>> inputs = DriveIOInputs()
+        >>> inputs.toLog(table, "Drive")
+        >>> inputs.fromLog(table, "Drive")
     """
 
     def wrap(clS):
         resolved_hints = typing.get_type_hints(clS)
-        field_names = [field.name for field in dataclasses.fields(clS)]
+        fields = dataclasses.fields(clS)
+        field_specs = [(field.name, "/" + field.name) for field in fields]
 
         def toLog(self, table: LogTable, prefix: str):
             """
             Recursively logs the fields of the dataclass to a LogTable.
 
-            :param table: The LogTable instance to write to.
-            :param prefix: The prefix for the log entries.
+            :param table: The target `LogTable` instance.
+            :param prefix: The log key prefix for this input set (e.g. `"Drive"`).
             """
-            for name in field_names:
+            for name, key_suffix in field_specs:
                 value = getattr(self, name)
-                field_prefix = f"{prefix}/{name}"
+                field_prefix = prefix + key_suffix
                 if hasattr(value, "toLog"):
                     value.toLog(table, field_prefix)
                 else:
@@ -296,20 +290,19 @@ def autolog(cls=None, /):
 
         def fromLog(self, table: LogTable, prefix: str):
             """
-            Recursively reads the fields of the dataclass from a LogTable.
+            Recursively reads fields from a LogTable into the dataclass.
 
-            :param table: The LogTable instance to read from.
-            :param prefix: The prefix for the log entries.
+            :param table: The source `LogTable` instance.
+            :param prefix: The log key prefix to read from (e.g. `"Drive"`).
             """
-            for name in field_names:
-                field_prefix = f"{prefix}/{name}"
+            for name, key_suffix in field_specs:
+                field_prefix = prefix + key_suffix
 
                 value = getattr(self, name)
                 # Recursively load nested autolog dataclasses
                 if hasattr(value, "fromLog"):
                     value.fromLog(table, field_prefix)
                 else:
-                    # Load primitive types and arrays from log table
                     field_type = resolved_hints[name]
                     new_value: typing.Any = None
 
@@ -325,13 +318,8 @@ def autolog(cls=None, /):
                         elif list_type is str:
                             new_value = table.getStringArray(field_prefix, value)
                         elif hasattr(list_type, "WPIStruct"):
-                            # Unpack WPILib struct array
                             new_value = wpistruct.unpackArray(
                                 list_type, table.getRaw(field_prefix, b"")
-                            )
-                        else:
-                            print(
-                                f"[AutoLog] Failed to read of type {field_type} with value {list_type}"
                             )
                     else:
                         if field_type is bool:
@@ -343,26 +331,19 @@ def autolog(cls=None, /):
                         elif field_type is str:
                             new_value = table.getString(field_prefix, value)
                         elif hasattr(field_type, "WPIStruct"):
-                            # Unpack WPILib struct
                             new_value = wpistruct.unpack(
                                 field_type, table.getRaw(field_prefix, b"")
                             )
-                        else:
-                            print(f"[AutoLog] Failed to read of type {field_type}")
 
                     if new_value is not None:
                         setattr(self, name, new_value)
 
         def registerAutologged(self) -> None:
-            """Registers the class instance with the AutoLogInputManager after initialization."""
-            print(f"[AutoLog] registering {self.name}")
             AutoLogInputManager.register_class(self)
 
         setattr(clS, "toLog", toLog)
         setattr(clS, "fromLog", fromLog)
-        # https://docs.python.org/3/library/dataclasses.html#dataclasses.__post_init__
-        # https://docs.python.org/3/reference/expressions.html#private-name-mangling
-        setattr(cls, f"_{clS.__class__.__name__}__post_init__", registerAutologged)
+        setattr(clS, f"_{clS.__class__.__name__}__post_init__", registerAutologged)
 
         return clS
 
@@ -370,3 +351,4 @@ def autolog(cls=None, /):
         return wrap
 
     return wrap(cls)
+

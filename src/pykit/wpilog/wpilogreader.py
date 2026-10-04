@@ -25,16 +25,25 @@ def safeNext(val: Iterator[T]) -> None | T:
 
 class WPILOGReader(LogReplaySource):
     """
-    Reads a `.wpilog` file and provides the data as a replay source for the logger.
+    Log replay source that reads binary `.wpilog` files and feeds recorded entries into PyKit.
+
+    Used in replay mode to play back sensor inputs and driver station states frame-by-frame.
+
+    Example:
+        >>> log_path = os.path.abspath("pyLogs/pykit_2026.wpilog")
+        >>> Logger.setReplaySource(WPILOGReader(log_path))
     """
 
     timestamp: int | None
 
     def __init__(self, filename: str) -> None:
         """
-        Initializes the WPILOGReader.
+        Initializes the `WPILOGReader`.
 
-        :param filename: The path to the `.wpilog` file.
+        :param filename: Absolute or relative path to the source `.wpilog` file to replay.
+
+        Example:
+            >>> reader = WPILOGReader("pyLogs/match_log.wpilog")
         """
         self.filename = filename
         # Predeclare records to satisfy typing before start() initializes it
@@ -42,7 +51,7 @@ class WPILOGReader(LogReplaySource):
 
     def start(self) -> None:
         """
-        Initializes the reader by opening the log file and preparing to read records.
+        Opens and validates the input `.wpilog` file. Automatically called by `Logger.start()`.
         """
         self.reader = DataLogReader(self.filename)
         self.isValid = (
@@ -67,15 +76,12 @@ class WPILOGReader(LogReplaySource):
 
     def updateTable(self, table: LogTable) -> bool:
         """
-        Updates a LogTable with the next record from the log file.
+        Reads the next timestamp frame from the `.wpilog` file and populates the given `LogTable`.
 
-        This method iterates through the log records, populating the provided
-        `LogTable` with data corresponding to a single timestamp.
-
-        :param table: The `LogTable` to update.
-        :return: True if the table was updated and there may be more data,
-                 False if the end of the log was reached.
+        :param table: Target `LogTable` to populate with replayed entries.
+        :return: True if the table was populated with data for the frame, False if EOF is reached.
         """
+
         if not self.isValid:
             return False
 
