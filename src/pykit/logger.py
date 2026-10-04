@@ -244,6 +244,7 @@ class Logger:
                     pass
 
             RobotController.setTimeSource(cls.getTimestamp)
+            cls.startReciever()
             cls.periodicBeforeUser()
 
     @classmethod
@@ -350,7 +351,7 @@ class Logger:
             )
 
     @classmethod
-    def periodicAfterUser(cls, userCodeLength: int, periodicBeforeLength: int) -> None:
+    def periodicAfterUser(cls, userCodeLength: int = 0, periodicBeforeLength: int = 0) -> None:
         """
         Executes post-user code logging operations (saves driver station stats, auto-logged outputs,
         and dispatches the log table to all registered receivers). Automatically invoked by `LoggedRobot`.

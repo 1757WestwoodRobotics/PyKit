@@ -112,7 +112,7 @@ class WPILOGWriter(LogDataReciever):
             print("[WPILogWriter] File exists, overwriting")
             os.remove(fullPath)
         try:
-            self.log = DataLogWriter(fullPath, wpilogconstants.extraHeader)
+            self.log = DataLogWriter(fullPath, extraHeader=wpilogconstants.extraHeader)
         except PermissionError as e:
             print(f"[WPILogWriter] Failed to open WPILOG file! ({e})")
             return
@@ -298,4 +298,12 @@ class WPILOGWriter(LogDataReciever):
                     dispatch[fieldType.value](entryId, val, timestamp)
 
         self.log.flush()
+
+    def close(self) -> None:
+        """Flushes buffered records and closes the underlying DataLog file stream."""
+        if self.isOpen:
+            self.log.flush()
+            self.log.stop()
+            self.isOpen = False
+
 
