@@ -1,28 +1,29 @@
 class LoggedNetworkInput:
     """
-    A base class for handling network inputs that can be logged and replayed.
-    This class provides a common interface for periodic updates and key management.
+    Abstract base class for NetworkTables inputs supporting periodic updates, serialization, and log replay.
+
+    Subclassed by `LoggedDashboardChooser` and `LoggedNetworkValue`.
     """
 
     prefix: str = "NetworkInputs"
 
     def __init__(self) -> None:
-        """Initializes the LoggedNetworkInput."""
+        """Initializes a `LoggedNetworkInput` base instance."""
 
-    def periodic(self):
+    def periodic(self) -> None:
         """
-        A method called periodically to update the input's value.
-        Subclasses should override this to implement their specific logic.
+        Periodically updates the input value from NetworkTables in live mode, or loads stored values during replay.
         """
 
     @staticmethod
-    def removeSlash(key: str):
+    def removeSlash(key: str) -> str:
         """
-        Removes a leading slash from a key if it exists.
+        Strips a leading slash character `/` from a key string if present.
 
-        :param key: The key string.
-        :return: The key without a leading slash.
+        :param key: NetworkTables or log key string (e.g., `"/SmartDashboard/Speed"`).
+        :return: Clean key string without leading slash (e.g., `"SmartDashboard/Speed"`).
         """
         if key.startswith("/"):
             return key[1:]
         return key
+

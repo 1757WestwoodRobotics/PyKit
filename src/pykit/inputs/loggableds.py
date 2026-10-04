@@ -5,6 +5,8 @@ from wpilib.simulation import DriverStationSim
 from pykit.logtable import LogTable
 from pykit.logvalue import LogValue
 
+_JOYSTICK_PREFIXES = tuple(f"Joystick{i}/" for i in range(6))
+
 
 class LoggedDriverStation:
     """A utility class for logging and replaying Driver Station data."""
@@ -41,35 +43,31 @@ class LoggedDriverStation:
 
         # Log all joystick data for each port
         for i in range(DriverStation.kJoystickPorts):
-            joystickTable = table.getSubTable(f"Joystick{i}")
-            joystickTable.put("Name", DriverStation.getJoystickName(i).strip())
-            joystickTable.put("Type", DriverStation.getJoystickType(i))
-            joystickTable.put("Xbox", DriverStation.getJoystickIsXbox(i))
-            joystickTable.put("ButtonCount", DriverStation.getStickButtonCount(i))
-            joystickTable.put("ButtonValues", DriverStation.getStickButtons(i))
+            pref = _JOYSTICK_PREFIXES[i]
+            table.put(pref + "Name", DriverStation.getJoystickName(i).strip())
+            table.put(pref + "Type", DriverStation.getJoystickType(i))
+            table.put(pref + "Xbox", DriverStation.getJoystickIsXbox(i))
+            table.put(pref + "ButtonCount", DriverStation.getStickButtonCount(i))
+            table.put(pref + "ButtonValues", DriverStation.getStickButtons(i))
 
             # Log POV (D-pad) values
             povCount = DriverStation.getStickPOVCount(i)
-            povValues = []
-            for j in range(povCount):
-                povValues.append(DriverStation.getStickPOV(i, j))
-            joystickTable.putValue(
-                "POVs", LogValue.withType(LogValue.LoggableType.IntegerArray, povValues)
+            povValues = [DriverStation.getStickPOV(i, j) for j in range(povCount)]
+            table.putValue(
+                pref + "POVs",
+                LogValue.withType(LogValue.LoggableType.IntegerArray, povValues),
             )
 
             # Log axis values and types
             axisCount = DriverStation.getStickAxisCount(i)
-            axisValues = []
-            axisTypes = []
-            for j in range(axisCount):
-                axisValues.append(DriverStation.getStickAxis(i, j))
-                axisTypes.append(DriverStation.getJoystickAxisType(i, j))
+            axisValues = [DriverStation.getStickAxis(i, j) for j in range(axisCount)]
+            axisTypes = [DriverStation.getJoystickAxisType(i, j) for j in range(axisCount)]
 
-            joystickTable.putValue(
-                "AxisValues",
+            table.putValue(
+                pref + "AxisValues",
                 LogValue.withType(LogValue.LoggableType.DoubleArray, axisValues),
             )
-            joystickTable.put("AxisTypes", axisTypes)
+            table.put(pref + "AxisTypes", axisTypes)
 
     @classmethod
     def loadFromTable(cls, table: LogTable):
@@ -102,20 +100,20 @@ class LoggedDriverStation:
 
         # Restore joystick data for each port
         for i in range(DriverStation.kJoystickPorts):
-            joystickTable = table.getSubTable(f"Joystick{i}")
+            pref = _JOYSTICK_PREFIXES[i]
 
-            buttonValues = joystickTable.get("ButtonValues", 0)
+            buttonValues = table.get(pref + "ButtonValues", 0)
             DriverStationSim.setJoystickButtons(i, buttonValues)
 
             # Restore POV values
-            povValues = joystickTable.get("POVs", [])
+            povValues = table.get(pref + "POVs", [])
             DriverStationSim.setJoystickPOVCount(i, len(povValues))
             for j, pov in enumerate(povValues):
                 DriverStationSim.setJoystickPOV(i, j, pov)
 
             # Restore axis values and types
-            axisValues = joystickTable.get("AxisValues", [])
-            axisTypes = joystickTable.get("AxisTypes", [])
+            axisValues = table.get(pref + "AxisValues", [])
+            axisTypes = table.get(pref + "AxisTypes", [])
 
             DriverStationSim.setJoystickAxisCount(i, len(axisValues))
             for j, (axis_val, axis_type) in enumerate(zip(axisValues, axisTypes)):
@@ -125,3 +123,4 @@ class LoggedDriverStation:
         # Notify driver station of updated data
         if dsAttached:
             DriverStationSim.notifyNewData()
+

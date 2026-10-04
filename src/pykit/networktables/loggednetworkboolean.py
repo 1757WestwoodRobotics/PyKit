@@ -4,18 +4,22 @@ from pykit.networktables.loggednetworkvalue import LoggedNetworkValue
 
 class LoggedNetworkBoolean(LoggedNetworkValue[bool, BooleanEntry]):
     """
-    A loggable network value for booleans.
+    Loggable NetworkTables boolean entry with automated log recording and replay support.
 
-    This class provides a convenient way to interact with boolean values
-    on NetworkTables while ensuring they are properly logged and replayed.
+    Example:
+        >>> tuning_mode = LoggedNetworkBoolean("/SmartDashboard/TuningMode", defaultValue=False)
+        >>> is_tuning = tuning_mode.value
     """
 
-    def __init__(self, key, defaultValue: bool = False) -> None:
+    def __init__(self, key: str, defaultValue: bool = False) -> None:
         """
-        Initializes a LoggedNetworkBoolean.
+        Initializes a `LoggedNetworkBoolean`.
 
-        :param key: The NetworkTables key.
-        :param defaultValue: The default value to use if the key is not present.
+        :param key: NetworkTables topic key string.
+        :param defaultValue: Default fallback boolean value.
+
+        Example:
+            >>> flag = LoggedNetworkBoolean("/SmartDashboard/EnableVision", True)
         """
         self._entry = (
             NetworkTableInstance.getDefault()
@@ -23,3 +27,4 @@ class LoggedNetworkBoolean(LoggedNetworkValue[bool, BooleanEntry]):
             .getEntry(defaultValue)
         )
         super().__init__(key, defaultValue)
+

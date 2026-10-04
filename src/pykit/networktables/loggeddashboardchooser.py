@@ -10,71 +10,85 @@ T = TypeVar("T")
 
 class LoggedDashboardChooser(LoggedNetworkInput, Generic[T]):
     """
-    A wrapper for `SendableChooser` that supports logging and replay.
+    Dashboard chooser wrapper extending WPILib `SendableChooser` with automated logging and replay support.
 
-    This class allows for creating a dashboard-configurable chooser
-    whose selection can be recorded and replayed.
+    Records user dashboard selections (e.g. Autonomous Routines) to `.wpilog` and replays them accurately
+    during log replay simulation.
+
+    Example:
+        >>> auto_chooser = LoggedDashboardChooser[Command]("Auto Routine")
+        >>> auto_chooser.setDefaultOption("Drive Straight", DriveStraightCommand())
+        >>> auto_chooser.addOption("Score Coral", ScoreCoralCommand())
+        >>> selected_auto = auto_chooser.getSelected()
     """
 
     key: str
     selectedValue: str = ""
     previousValue: Optional[str]
     listener: Optional[Callable[[T], None]]
-
     sendableChooser: SendableChooser
-
     options: dict[str, T] = {}
 
     def __init__(self, key: str) -> None:
         """
-        Initializes the LoggedDashboardChooser.
+        Initializes the `LoggedDashboardChooser` and publishes it to SmartDashboard.
 
-        :param key: The key to use for publishing the chooser to SmartDashboard.
+        :param key: The dashboard key string shown on Shuffleboard/Elastic (e.g., `"Auto Routine"`).
+
+        Example:
+            >>> auto_chooser = LoggedDashboardChooser("Auto Routine")
         """
         self.key = key
         self.sendableChooser = SendableChooser()
         self.previousValue = None
         self.listener = None
+        self.options = {}
         SmartDashboard.putData(key, self.sendableChooser)
         self.periodic()
 
         Logger.registerDashboardInput(self)
 
-    def addOption(self, key: str, value: T):
+    def addOption(self, key: str, value: T) -> None:
         """
-        Adds an option to the chooser.
+        Adds a selectable option to the chooser dashboard drop-down.
 
-        :param key: The name of the option shown on the dashboard.
-        :param value: The value to be returned when this option is selected.
+        :param key: Option display name shown on the dashboard.
+        :param value: Target object/command returned when selected.
+
+        Example:
+            >>> chooser.addOption("Score Coral", ScoreCoralCommand())
         """
         self.sendableChooser.addOption(key, key)
         self.options[key] = value
 
-    def setDefaultOption(self, key: str, value: T):
+    def setDefaultOption(self, key: str, value: T) -> None:
         """
-        Sets the default option for the chooser.
+        Sets the default selected option for the dashboard chooser.
 
-        :param key: The name of the default option.
-        :param value: The value to be returned by default.
+        :param key: Option display name.
+        :param value: Target object/command returned by default.
+
+        Example:
+            >>> chooser.setDefaultOption("Do Nothing", InstantCommand())
         """
         self.sendableChooser.setDefaultOption(key, key)
         self.options[key] = value
 
     def getSelected(self) -> Optional[T]:
         """
-        Gets the currently selected value.
+        Gets the currently selected value or command.
 
-        :return: The selected value, or None if no value is selected.
+        In replay mode, returns the selection stored in the log file for that frame.
+
+        :return: Selected value of type `T`, or None if no selection is active.
         """
         assert self.selectedValue is not None
         return self.options.get(self.selectedValue)
 
     def periodic(self) -> None:
         """
-        Updates the chooser's state. In normal mode, it reads from NetworkTables.
-        In replay mode, it reads from the log.
+        Updates the active chooser selection from NetworkTables (normal mode) or `LogTable` (replay mode).
         """
-        # In normal mode, read from NetworkTables; in replay mode, read from log
         if not Logger.isReplay():
             self.selectedValue = self.sendableChooser.getSelected()
 
@@ -89,26 +103,30 @@ class LoggedDashboardChooser(LoggedNetworkInput, Generic[T]):
 
     def onChange(self, callback: Callable[[T], None]) -> None:
         """
-        Registers a callback to use upon value changes.
+        Registers a listener function called whenever the active chooser selection changes.
 
-        :param callback: The function to call when the internal value has changed
+        :param callback: Callback function accepting the newly selected item of type `T`.
+
+        Example:
+            >>> chooser.onChange(lambda cmd: print("Selected auto:", cmd))
         """
         self.listener = callback
 
     def toLog(self, table: LogTable, prefix: str) -> None:
         """
-        Logs the selected value to the table.
+        Logs the selected string option to the `LogTable`.
 
-        :param table: The log table.
-        :param prefix: The prefix for the log entry.
+        :param table: Target `LogTable`.
+        :param prefix: Key prefix string.
         """
         table.put(f"{prefix}/{self.key}", self.selectedValue)
 
     def fromLog(self, table: LogTable, prefix: str) -> None:
         """
-        Loads the selected value from the table.
+        Reads the selected string option from the `LogTable` during log replay.
 
-        :param table: The log table.
-        :param prefix: The prefix for the log entry.
+        :param table: Source `LogTable`.
+        :param prefix: Key prefix string.
         """
         self.selectedValue = table.get(f"{prefix}/{self.key}", self.selectedValue)
+

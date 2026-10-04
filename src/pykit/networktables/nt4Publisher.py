@@ -1,3 +1,4 @@
+from typing import Any
 from ntcore import (
     GenericPublisher,
     IntegerPublisher,
@@ -10,28 +11,36 @@ from pykit.logdatareciever import LogDataReciever
 from pykit.logtable import LogTable
 from pykit.logvalue import LogValue
 
+_SENTINEL = object()
+
 
 class NT4Publisher(LogDataReciever):
     """
-    A data receiver that publishes log data to NetworkTables.
+    Data receiver backend that streams log entries to NetworkTables 4 (NT4) in real-time.
 
-    This class listens for log table updates and publishes the data
-    to a specified NetworkTable, allowing for real-time monitoring.
+    Allows telemetry data, odometry poses, and diagnostics to be visualized live in AdvantageScope,
+    Shuffleboard, or Elastic Dashboard.
+
+    Example:
+        >>> Logger.addDataReciever(NT4Publisher(actLikeAKit=True))
     """
 
     pykitTable: NetworkTable
-    lastTable: LogTable = LogTable(0)
-
     timestampPublisher: IntegerPublisher
-    publishers: dict[str, GenericPublisher] = {}
-    units: dict[str, str] = {}
+    publishers: dict[str, GenericPublisher]
+    units: dict[str, str]
+    lastValues: dict[str, Any]
+    topicKeys: dict[str, str]
 
-    def __init__(self, actLikeAKit: bool = False):
+    def __init__(self, actLikeAKit: bool = False) -> None:
         """
-        Initializes the NT4Publisher.
+        Initializes the `NT4Publisher`.
 
-        :param actLikeAKit: If True, publishes to the "/AdvantageKit" table.
-                            Otherwise, publishes to the "/PyKit" table.
+        :param actLikeAKit: If True, publishes to NetworkTable `/AdvantageKit` for compatibility with AdvantageScope layout tools.
+                            If False, publishes under `/PyKit`.
+
+        Example:
+            >>> publisher = NT4Publisher(actLikeAKit=True)
         """
         self.pykitTable = NetworkTableInstance.getDefault().getTable(
             "/AdvantageKit" if actLikeAKit else "/PyKit"
@@ -41,66 +50,78 @@ class NT4Publisher(LogDataReciever):
         self.timestampPublisher = self.pykitTable.getIntegerTopic(
             self.timestampKey[1:]
         ).publish(options)
+        self.publishers = {}
+        self.units = {}
+        self.lastValues = {}
+        self.topicKeys = {}
 
-    def putTable(self, table: LogTable):
+    def putTable(self, table: LogTable) -> None:
         """
-        Publishes the contents of a LogTable to NetworkTables.
+        Publishes changed `LogTable` entries to NetworkTables 4.
 
-        This method compares the new table with the last one received and only
-        publishes the values that have changed.
-
-        :param table: The LogTable to publish.
+        :param table: The `LogTable` instance for the current frame.
         """
-        self.timestampPublisher.set(table.getTimestamp(), table.getTimestamp())
 
-        # Compare with previous table to only publish changes
-        newMap = table.getAll(False)
-        oldMap = self.lastTable.getAll(False)
+        timestamp = table.getTimestamp()
+        self.timestampPublisher.set(timestamp, timestamp)
 
-        for key, newValue in newMap.items():
-            if newValue == oldMap.get(key):
+        newMap = table.data
+        lastValues = self.lastValues
+        publishers = self.publishers
+        units = self.units
+        pykitTable = self.pykitTable
+        topicKeys = self.topicKeys
+
+        for rawKey, newValue in newMap.items():
+            val = newValue.value
+            oldVal = lastValues.get(rawKey, _SENTINEL)
+            if val == oldVal:
                 continue
-            key = key[1:]
+
+            lastValues[rawKey] = val
+
+            topicKey = topicKeys.get(rawKey)
+            if topicKey is None:
+                topicKey = rawKey[1:] if rawKey.startswith("/") else rawKey
+                topicKeys[rawKey] = topicKey
+
             unit = newValue.unit
-            # Create publisher for new topics
-            publisher = self.publishers.get(key)
+            publisher = publishers.get(topicKey)
             if publisher is None:
-                publisher = self.pykitTable.getTopic(key).genericPublish(
+                publisher = pykitTable.getTopic(topicKey).genericPublish(
                     newValue.getNT4Type()
                 )
-                self.publishers[key] = publisher
+                publishers[topicKey] = publisher
                 if unit is not None:
-                    self.pykitTable.getTopic(key).setProperty("unit", unit)
-                    self.units[key] = unit
+                    pykitTable.getTopic(topicKey).setProperty("unit", unit)
+                    units[topicKey] = unit
 
-            # Update unit if it has changed
-            if unit is not None and self.units.get(key) != unit:
-                self.pykitTable.getTopic(key).setProperty("unit", unit)
-                self.units[key] = unit
+            if unit is not None and units.get(topicKey) != unit:
+                pykitTable.getTopic(topicKey).setProperty("unit", unit)
+                units[topicKey] = unit
 
-            if unit is not None:
-                print(self.pykitTable.getTopic(key).getProperties())
-            match newValue.log_type:
+            fieldType = newValue.log_type
+            match fieldType:
                 case LogValue.LoggableType.Raw:
-                    publisher.setRaw(newValue.value, table.getTimestamp())
-
+                    publisher.setRaw(val, timestamp)
                 case LogValue.LoggableType.Boolean:
-                    publisher.setBoolean(newValue.value, table.getTimestamp())
+                    publisher.setBoolean(val, timestamp)
                 case LogValue.LoggableType.Integer:
-                    publisher.setInteger(newValue.value, table.getTimestamp())
+                    publisher.setInteger(val, timestamp)
                 case LogValue.LoggableType.Float:
-                    publisher.setFloat(newValue.value, table.getTimestamp())
+                    publisher.setFloat(val, timestamp)
                 case LogValue.LoggableType.Double:
-                    publisher.setDouble(newValue.value, table.getTimestamp())
+                    publisher.setDouble(val, timestamp)
                 case LogValue.LoggableType.String:
-                    publisher.setString(newValue.value, table.getTimestamp())
+                    publisher.setString(val, timestamp)
                 case LogValue.LoggableType.BooleanArray:
-                    publisher.setBooleanArray(newValue.value, table.getTimestamp())
+                    publisher.setBooleanArray(val, timestamp)
                 case LogValue.LoggableType.IntegerArray:
-                    publisher.setIntegerArray(newValue.value, table.getTimestamp())
+                    publisher.setIntegerArray(val, timestamp)
                 case LogValue.LoggableType.FloatArray:
-                    publisher.setFloatArray(newValue.value, table.getTimestamp())
+                    publisher.setFloatArray(val, timestamp)
                 case LogValue.LoggableType.DoubleArray:
-                    publisher.setDoubleArray(newValue.value, table.getTimestamp())
+                    publisher.setDoubleArray(val, timestamp)
                 case LogValue.LoggableType.StringArray:
-                    publisher.setStringArray(newValue.value, table.getTimestamp())
+                    publisher.setStringArray(val, timestamp)
+

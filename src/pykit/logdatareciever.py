@@ -2,19 +2,29 @@ from pykit.logtable import LogTable
 
 
 class LogDataReciever:
-    """An abstract base class for classes that receive and process log data."""
+    """
+    Abstract base class for PyKit logging backends (data receivers).
+
+    Subclassed by logging destinations such as `WPILOGWriter` and `NT4Publisher`.
+
+    Example:
+        >>> class CustomReceiver(LogDataReciever):
+        ...     def putTable(self, table: LogTable) -> None:
+        ...         print("Logged frame at timestamp:", table.getTimestamp())
+    """
 
     timestampKey: str = "/Timestamp"
 
-    def start(self):
-        """Called when the logging process starts. Can be used for initialization."""
+    def start(self) -> None:
+        """Called when logging starts. Override in subclass for setup and file opening."""
 
-    def end(self):
-        """Called when the logging process ends. Can be used for cleanup."""
+    def end(self) -> None:
+        """Called when logging ends. Override in subclass for resource cleanup and file closing."""
 
-    def putTable(self, table: LogTable):
+    def putTable(self, table: LogTable) -> None:
         """
-        Processes a `LogTable` instance. This method is called for each log entry.
+        Processes and outputs a frame `LogTable`. Called once per robot loop cycle.
 
-        :param table: The `LogTable` containing the log data for a specific timestamp.
+        :param table: The `LogTable` containing current frame log data.
         """
+

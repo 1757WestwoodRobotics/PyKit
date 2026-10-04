@@ -2,28 +2,34 @@ from pykit.logtable import LogTable
 
 
 class LogReplaySource:
-    """An abstract base class for providing log data for replay."""
+    """
+    Abstract base class for providing log data for replay simulation.
+
+    Subclassed by replay input sources such as `WPILOGReader`.
+
+    Example:
+        >>> Logger.setReplaySource(WPILOGReader("pyLogs/match.wpilog"))
+    """
 
     timestampKey: str = "/Timestamp"
 
-    def start(self):
+    def start(self) -> None:
         """
-        Initializes the replay source.
-        This method should be implemented by subclasses to prepare for data replay.
+        Initializes the replay source. Subclasses must implement to prepare for data reading.
         """
         raise NotImplementedError("must be implemented by a subclass")
 
-    def end(self):
+    def end(self) -> None:
         """
-        Cleans up resources used by the replay source.
-        This method can be overridden by subclasses for cleanup tasks.
+        Cleans up resources used by the replay source. Subclasses can override for cleanup.
         """
 
     def updateTable(self, _table: LogTable) -> bool:
         """
-        Updates the provided `LogTable` with the next set of data from the replay source.
+        Populates the provided `LogTable` with the next frame of data from the replay source.
 
-        :param _table: The `LogTable` to populate with new data.
-        :return: True if the table was successfully updated, False if the end of the replay is reached.
+        :param _table: The `LogTable` to populate with replayed entries.
+        :return: True if the table was updated with frame data, False if the end of replay is reached.
         """
         raise NotImplementedError("must be implemented by a subclass")
+

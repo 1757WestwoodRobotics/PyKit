@@ -4,6 +4,14 @@ from pykit.logtable import LogTable
 
 
 class AlertLogger:
+    """
+    Monitors NetworkTables for robot alerts (errors, warnings, and info messages) and records them to the log.
+
+    Example:
+        >>> AlertLogger.registerGroup("Drive")
+        >>> AlertLogger.registerGroup("Vision")
+    """
+
     groups: list[str] = []
     errorSubscribers: dict[str, StringArraySubscriber] = {}
     warningSubscribers: dict[str, StringArraySubscriber] = {}
@@ -12,7 +20,9 @@ class AlertLogger:
     @classmethod
     def periodic(cls, outputTable: LogTable) -> None:
         """
-        Periodically checks for new alerts and logs them.
+        Periodically queries NetworkTables alert topics and outputs active alerts to the log table.
+
+        :param outputTable: The target `LogTable` instance to write alert entries to.
         """
         for group in cls.groups:
             outputTable.put(f"{group}/.type", "Alerts")
@@ -41,9 +51,13 @@ class AlertLogger:
     @classmethod
     def registerGroup(cls, group: str) -> None:
         """
-        Registers a new alert group to monitor.
+        Registers a SmartDashboard alert group name to monitor for errors and warnings.
 
-        :param group: The name of the alert group.
+        :param group: The alert group key (e.g., `"Drive"`, `"Vision"`).
+
+        Example:
+            >>> AlertLogger.registerGroup("Drive")
         """
         if group not in cls.groups:
             cls.groups.append(group)
+

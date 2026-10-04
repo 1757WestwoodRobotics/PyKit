@@ -3,7 +3,7 @@ import random
 import datetime
 from tempfile import gettempdir
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from hal import MatchType
 from wpilib import RobotBase, RobotController
@@ -19,14 +19,19 @@ if TYPE_CHECKING:
 
 
 ASCOPE_FILENAME = "ascope-log-path.txt"
+_SENTINEL = object()
 
 
 class WPILOGWriter(LogDataReciever):
     """
-    A data receiver that writes log data to a `.wpilog` file.
+    Data receiver backend that serializes and writes log entries to a standard WPILib `.wpilog` file.
 
-    This class handles the creation and writing of log files in the standard
-    WPILib format, including automatic file naming and handling of data types.
+    Handles automatic file naming based on DriverStation match metadata, directory creation,
+    type checking, metadata unit updates, and optimized binary delta encoding.
+
+    Example:
+        >>> Logger.addDataReciever(WPILOGWriter())  # Auto-named in pyLogs/
+        >>> Logger.addDataReciever(WPILOGWriter(filename="match_log.wpilog", path="/U/logs"))
     """
 
     log: "DataLog"
@@ -42,23 +47,23 @@ class WPILOGWriter(LogDataReciever):
     logMatchText: str
 
     isOpen: bool = False
-    lastTable: LogTable
     timestampId: int
     entryIds: dict[str, int]
     entryTypes: dict[str, LogValue.LoggableType]
     entryUnits: dict[str, str]
+    lastValues: dict[str, Any]
+    _append_dispatch: tuple
 
     def __init__(self, filename: str | None = None, path: str | None = None) -> None:
         """
-        Initializes the WPILOGWriter.
+        Initializes the `WPILOGWriter` instance.
 
-        :param filename: The path to the `.wpilog` file. If None, a default path is used,
-                         and the file is named with a random identifier.
-        :param path: The directory to save the log file. If None, a default path is used based
-                         on whether it's running in simulation or on the robot.
+        :param filename: Optional custom log filename (e.g. `"robot_run.wpilog"`). If None, a random identifier
+                         is generated and the log file is auto-renamed once DriverStation metadata is valid.
+        :param path: Target directory folder path. If None, defaults to `pyLogs` in simulation or `/U/logs` on roboRIO.
 
-        in the event that both a filename and a path are provided, the combination of the path and
-        the filename will be used in determining the location of where to put the log file
+        Example:
+            >>> writer = WPILOGWriter(path="pyLogs")
         """
         actualPath = (
             (self.defaultPathSim if RobotBase.isSimulation() else self.defaultPathRio)
@@ -86,10 +91,11 @@ class WPILOGWriter(LogDataReciever):
             else f"pykit_{self.randomIdentifier}.wpilog"
         )
         self.autoRename = filename is None
+        self.lastValues = {}
 
     def start(self) -> None:
         """
-        Initializes the writer by creating the log file and preparing to write data.
+        Opens the `.wpilog` file writer and prepares internal dispatch tables. Automatically invoked by `Logger.start()`.
         """
         # Create folder if necessary
         if not os.path.exists(self.folder):
@@ -118,22 +124,35 @@ class WPILOGWriter(LogDataReciever):
             wpilogconstants.entryMetadata,
             0,
         )
-        self.lastTable = LogTable(0)
 
-        self.entryIds: dict[str, int] = {}
-        self.entryTypes: dict[str, LogValue.LoggableType] = {}
-        self.entryUnits: dict[str, str] = {}
+        self.entryIds = {}
+        self.entryTypes = {}
+        self.entryUnits = {}
+        self.lastValues = {}
         self.logDate = None
         self.logMatchText = ""
 
+        self._append_dispatch = (
+            None,
+            self.log.appendRaw,
+            self.log.appendBoolean,
+            self.log.appendInteger,
+            self.log.appendFloat,
+            self.log.appendDouble,
+            self.log.appendString,
+            self.log.appendBooleanArray,
+            self.log.appendIntegerArray,
+            self.log.appendFloatArray,
+            self.log.appendDoubleArray,
+            self.log.appendStringArray,
+        )
+
     def end(self) -> None:
-        """
-        Closes the log file and performs cleanup.
-        In simulation, it can also trigger AdvantageScope to open the log.
-        """
+        """Flushes buffered log entries, closes the `.wpilog` file, and triggers AdvantageScope integration in simulation."""
         print("[WPILogWriter] Shutting down")
-        self.log.flush()
-        self.log.stop()
+        if self.isOpen:
+            self.log.flush()
+            self.log.stop()
 
         if RobotBase.isSimulation() and Logger.isReplay():
             # open ascope
@@ -145,17 +164,15 @@ class WPILOGWriter(LogDataReciever):
             with open(fullpath, "w", encoding="utf-8") as f:
                 f.write(fullLogPath)
 
-        # DataLogManager.stop()
-
     def putTable(self, table: LogTable) -> None:
         """
-        Writes a `LogTable` to the `.wpilog` file.
+        Writes a frame `LogTable` to the `.wpilog` binary file.
 
-        This method handles automatic file renaming, writing timestamp and data entries,
-        and ensures that data is only written when it changes.
+        Only modified entries are written to disk to minimize file size and CPU overhead.
 
-        :param table: The `LogTable` to write.
+        :param table: The frame `LogTable` containing current cycle log entries.
         """
+
         if not self.isOpen:
             return
         if self.autoRename:
@@ -221,110 +238,64 @@ class WPILOGWriter(LogDataReciever):
                     self.filename = filename
 
         # Write timestamp entry
-        self.log.appendInteger(
-            self.timestampId, table.getTimestamp(), table.getTimestamp()
-        )
+        timestamp = table.getTimestamp()
+        self.log.appendInteger(self.timestampId, timestamp, timestamp)
 
-        # Get current and previous data for change detection
-        newMap = table.getAll()
-        oldMap = self.lastTable.getAll()
+        newMap = table.data
+        entryIds = self.entryIds
+        entryTypes = self.entryTypes
+        entryUnits = self.entryUnits
+        lastValues = self.lastValues
+        dispatch = self._append_dispatch
 
-        # Write changed entries to log
         for key, newValue in newMap.items():
+            val = newValue.value
             fieldType = newValue.log_type
-            fieldUnit = newValue.unit
-            appendData = False
 
-            # Register new field or detect changes
-            if key not in self.entryIds:
-                # New field - create entry in log
+            if key not in entryIds:
+                fieldUnit = newValue.unit
+                metadata = (
+                    wpilogconstants.entryMetadata
+                    if fieldUnit is None
+                    else wpilogconstants.entryMetadataUnits.replace("$UNITSTR", fieldUnit)
+                )
                 entryId = self.log.start(
                     key,
                     newValue.getWPILOGType(),
-                    (
-                        wpilogconstants.entryMetadata
-                        if fieldUnit is None
-                        else wpilogconstants.entryMetadataUnits.replace(
-                            "$UNITSTR", fieldUnit
-                        )
-                    ),
-                    table.getTimestamp(),
+                    metadata,
+                    timestamp,
                 )
-                self.entryIds[key] = entryId
-                self.entryTypes[key] = newValue.log_type
+                entryIds[key] = entryId
+                entryTypes[key] = fieldType
                 if fieldUnit is not None:
-                    self.entryUnits[key] = fieldUnit
+                    entryUnits[key] = fieldUnit
 
-                appendData = True
-            elif newValue != oldMap.get(key):
-                # Existing field changed - log new value
-                appendData = True
+                lastValues[key] = val
+                dispatch[fieldType.value](entryId, val, timestamp)
+            else:
+                oldVal = lastValues.get(key, _SENTINEL)
+                if val != oldVal:
+                    if fieldType != entryTypes[key]:
+                        print(
+                            f"[WPILOGWriter] Type of {key} changed from "
+                            f"{entryTypes[key]} to {fieldType}, skipping log"
+                        )
+                        continue
 
-            # Detect and warn about type changes
-            elif newValue.log_type != self.entryTypes[key]:
-                print(
-                    f"[WPILOGWriter] Type of {key} changed from "
-                    f"{self.entryTypes[key]} to {newValue.log_type}, skipping log"
-                )
-                continue
+                    entryId = entryIds[key]
+                    fieldUnit = newValue.unit
+                    if fieldUnit is not None and entryUnits.get(key) != fieldUnit:
+                        self.log.setMetadata(
+                            entryId,
+                            wpilogconstants.entryMetadataUnits.replace(
+                                "$UNITSTR", fieldUnit
+                            ),
+                            timestamp,
+                        )
+                        entryUnits[key] = fieldUnit
 
-            if appendData:
-                entryId = self.entryIds[key]
-                # check if unit changed
-                if fieldUnit is not None and self.entryUnits.get(key) != fieldUnit:
-                    self.log.setMetadata(
-                        entryId,
-                        wpilogconstants.entryMetadataUnits.replace(
-                            "$UNITSTR", fieldUnit
-                        ),
-                        table.getTimestamp(),
-                    )
-                    self.entryUnits[key] = fieldUnit
-                match fieldType:
-                    case LogValue.LoggableType.Raw:
-                        self.log.appendRaw(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.Boolean:
-                        self.log.appendBoolean(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.Integer:
-                        self.log.appendInteger(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.Float:
-                        self.log.appendFloat(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.Double:
-                        self.log.appendDouble(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.String:
-                        self.log.appendString(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.BooleanArray:
-                        self.log.appendBooleanArray(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.IntegerArray:
-                        self.log.appendIntegerArray(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.FloatArray:
-                        self.log.appendFloatArray(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.DoubleArray:
-                        self.log.appendDoubleArray(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.StringArray:
-                        self.log.appendStringArray(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
+                    lastValues[key] = val
+                    dispatch[fieldType.value](entryId, val, timestamp)
 
         self.log.flush()
-        self.lastTable = table
+
