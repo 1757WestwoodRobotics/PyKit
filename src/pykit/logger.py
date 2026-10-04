@@ -367,9 +367,9 @@ class Logger:
             systemStart = RobotController.getFPGATime()
             if not cls.isReplay():
                 LoggedSystemStats.saveToTable(cls.entry.getSubTable("SystemStats"))
-                LoggedPowerDistribution.getInstance().saveToTable(
-                    cls.entry.getSubTable("PowerDistribution")
-                )
+                pd = LoggedPowerDistribution.getInstance()
+                if pd is not None:
+                    pd.saveToTable(cls.entry.getSubTable("PowerDistribution"))
             autoLogStart = RobotController.getFPGATime()
             # Publish all auto-logged outputs
             AutoLogOutputManager.publish_all(cls.outputTable)
