@@ -9,18 +9,18 @@ pykit.networktables package
 Submodules
 ----------
 
-pykit.networktables.loggeddashboardchooser module
--------------------------------------------------
-
-.. automodule:: pykit.networktables.loggeddashboardchooser
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
 pykit.networktables.loggednetworkboolean module
 -----------------------------------------------
 
 .. automodule:: pykit.networktables.loggednetworkboolean
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+pykit.networktables.loggednetworkchooser module
+-----------------------------------------------
+
+.. automodule:: pykit.networktables.loggednetworkchooser
    :members:
    :show-inheritance:
    :undoc-members:
@@ -57,10 +57,10 @@ pykit.networktables.loggednetworkvalue module
    :show-inheritance:
    :undoc-members:
 
-pykit.networktables.nt4Publisher module
+pykit.networktables.nt4publisher module
 ---------------------------------------
 
-.. automodule:: pykit.networktables.nt4Publisher
+.. automodule:: pykit.networktables.nt4publisher
    :members:
    :show-inheritance:
    :undoc-members:

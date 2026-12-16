@@ -9,6 +9,14 @@ pykit.wpilog package
 Submodules
 ----------
 
+pykit.wpilog.usbdriveutil module
+--------------------------------
+
+.. automodule:: pykit.wpilog.usbdriveutil
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 pykit.wpilog.wpilogconstants module
 -----------------------------------
 
