@@ -1,36 +1,46 @@
-from typing import Optional
+from typing import Any, Optional
 from commands2 import Subsystem
-from pathplannerlib.commands import (
-    DriveFeedforwards,
-    PPLTVController,
-    PathPlannerLogging,
-)
+from commands2.sysid import SysIdRoutine
 from pykit.autolog import autolog_output, autologgable_output
 from pykit.logger import Logger
-from wpilib import DriverStation
-from commands2.sysid import SysIdRoutine
-from wpimath.geometry import Pose2d, Rotation2d
-from wpimath.kinematics import (
-    ChassisSpeeds,
+from wpilib import Alliance, DriverStationBackend
+from wpimath import (
+    ChassisVelocities,
     DifferentialDriveKinematics,
-    DifferentialDriveWheelSpeeds,
+    DifferentialDrivePoseEstimator,
+    DifferentialDriveWheelVelocities,
+    Pose2d,
+    Rotation2d,
 )
-from wpimath.estimator import DifferentialDrivePoseEstimator
-
-from pathplannerlib.auto import AutoBuilder
-
-from subsystems.drive.driveio import DriveIO
-from subsystems.drive.gyroio import GyroIO
-from subsystems.drive import driveconstants
 
 import constants
+from subsystems.drive import driveconstants
+from subsystems.drive.driveio import DriveIO
+from subsystems.drive.gyroio import GyroIO
 from util.helpfulmath import sign
 from util.sysidlog import sysIdStateToStr
+
+try:
+    from pathplannerlib.auto import AutoBuilder
+    from pathplannerlib.commands import (
+        DriveFeedforwards,
+        PPLTVController,
+        PathPlannerLogging,
+    )
+
+    HAS_PATHPLANNER = True
+except ImportError:
+    AutoBuilder = None  # type: ignore[assignment]
+    DriveFeedforwards = Any  # type: ignore[misc, assignment]
+    PPLTVController = None  # type: ignore[assignment]
+    PathPlannerLogging = None  # type: ignore[assignment]
+    HAS_PATHPLANNER = False
 
 
 @autologgable_output
 class Drive(Subsystem):
     def __init__(self, io: DriveIO, gyroIO: GyroIO) -> None:
+        super().__init__()
         self.io = io
         self.gyroIO = gyroIO
 
@@ -51,58 +61,63 @@ class Drive(Subsystem):
         )
 
         self.poseEstimator = DifferentialDrivePoseEstimator(
-            self.kinematics, Rotation2d(), 0.0, 0.0, Pose2d()
+            Rotation2d(), 0.0, 0.0, Pose2d()
         )
         self.rawGyroRotation = Rotation2d()
         self.lastLeftPosition = 0.0
         self.lastRightPosition = 0.0
 
-        AutoBuilder.configure(
-            self.getPose,
-            self.setPose,
-            self.getChassisSpeeds,
-            self.runClosedLoop,
-            PPLTVController(
-                constants.kRobotPeriod, driveconstants.kMaxSpeedMetersPerSecond
-            ),
-            driveconstants.kPPConfig,
-            (lambda: DriverStation.getAlliance() == DriverStation.Alliance.kRed),
-            self,
-        )
-
-        PathPlannerLogging.setLogActivePathCallback(
-            lambda activePath: Logger.recordOutput("Odometry/Trajectory", activePath)
-        )
-        PathPlannerLogging.setLogTargetPoseCallback(
-            lambda targetPose: Logger.recordOutput(
-                "Odometry/TrajectorySetpoint", targetPose
+        if HAS_PATHPLANNER and driveconstants.kPPConfig is not None:
+            AutoBuilder.configure(
+                self.getPose,
+                self.setPose,
+                self.getChassisSpeeds,
+                self.runClosedLoop,
+                PPLTVController(
+                    constants.kRobotPeriod, driveconstants.kMaxSpeedMetersPerSecond
+                ),
+                driveconstants.kPPConfig,
+                lambda: DriverStationBackend.get_alliance() == Alliance.RED,
+                self,
             )
-        )
+
+            PathPlannerLogging.setLogActivePathCallback(
+                lambda activePath: Logger.record_output(
+                    "Odometry/Trajectory", activePath
+                )
+            )
+            PathPlannerLogging.setLogTargetPoseCallback(
+                lambda targetPose: Logger.record_output(
+                    "Odometry/TrajectorySetpoint", targetPose
+                )
+            )
 
         self.sysid = SysIdRoutine(
             SysIdRoutine.Config(
-                1,
-                7,
-                10,
-                lambda state: Logger.recordOutput(
+                1.0,
+                7.0,
+                10.0,
+                lambda state: Logger.record_output(
                     "Drive/SysIdState", sysIdStateToStr(state)
                 ),
             ),
             SysIdRoutine.Mechanism(
-                (lambda volts: self.runOpenLoop(volts, volts)), (lambda: None), self
+                lambda volts: self.runOpenLoop(volts, volts),
+                lambda _log: None,
+                self,
             ),
         )
 
     def periodic(self) -> None:
         self.io.updateInputs(self.inputs)
         self.gyroIO.updateInputs(self.gyroInputs)
-        Logger.processInputs("Drive", self.inputs)
-        Logger.processInputs("Drive/Gyro", self.gyroInputs)
+        Logger.process_inputs("Drive", self.inputs)
+        Logger.process_inputs("Drive/Gyro", self.gyroInputs)
 
         if self.gyroInputs.connected:
             self.rawGyroRotation = self.gyroInputs.yawPosition
         else:
-            twist = self.kinematics.toTwist2d(
+            twist = self.kinematics.to_twist2d(
                 self.getLeftPosition() - self.lastLeftPosition,
                 self.getRightPosition() - self.lastRightPosition,
             )
@@ -116,17 +131,17 @@ class Drive(Subsystem):
         )
 
     def runClosedLoop(
-        self, speeds: ChassisSpeeds, _feedForwards: Optional[DriveFeedforwards] = None
+        self, speeds: ChassisVelocities, _feedForwards: Optional[Any] = None
     ):
-        wheelSpeeds = self.kinematics.toWheelSpeeds(speeds)
+        wheelSpeeds = self.kinematics.to_wheel_velocities(speeds)
         self.runClosedLoopParameters(wheelSpeeds.left, wheelSpeeds.right)
 
     def runClosedLoopParameters(self, leftSpeed: float, rightSpeed: float):
         leftRadPerS = leftSpeed / driveconstants.kWheelRadius
         rightRadPerS = rightSpeed / driveconstants.kWheelRadius
 
-        Logger.recordOutput("Drive/LeftSetpoint", leftRadPerS)
-        Logger.recordOutput("Drive/RightSetpoint", rightRadPerS)
+        Logger.record_output("Drive/LeftSetpoint", leftRadPerS)
+        Logger.record_output("Drive/RightSetpoint", rightRadPerS)
 
         leftFF = self.kS * sign(leftRadPerS) + self.kV * leftRadPerS
         rightFF = self.kS * sign(rightRadPerS) + self.kV * rightRadPerS
@@ -147,18 +162,18 @@ class Drive(Subsystem):
 
     @autolog_output(key="Odometry/Robot")
     def getPose(self) -> Pose2d:
-        return self.poseEstimator.getEstimatedPosition()
+        return self.poseEstimator.get_estimated_position()
 
     def getRotation(self) -> Rotation2d:
         return self.getPose().rotation()
 
     def setPose(self, pose: Pose2d) -> None:
-        self.poseEstimator.resetPosition(
+        self.poseEstimator.reset_position(
             self.rawGyroRotation, self.getLeftPosition(), self.getRightPosition(), pose
         )
 
     def addVisionMeasurement(self, visionPose: Pose2d, timestamp: float):
-        self.poseEstimator.addVisionMeasurement(visionPose, timestamp)
+        self.poseEstimator.add_vision_measurement(visionPose, timestamp)
 
     @autolog_output(key="Drive/LeftPosition")
     def getLeftPosition(self) -> float:
@@ -181,9 +196,9 @@ class Drive(Subsystem):
             self.inputs.leftVelocityRadPerSec + self.inputs.rightVelocityRadPerSec
         ) / 2.0
 
-    def getChassisSpeeds(self) -> ChassisSpeeds:
-        return self.kinematics.toChassisSpeeds(
-            DifferentialDriveWheelSpeeds(
+    def getChassisSpeeds(self) -> ChassisVelocities:
+        return self.kinematics.to_chassis_velocities(
+            DifferentialDriveWheelVelocities(
                 driveconstants.kWheelRadius * self.getLeftVelocity(),
                 driveconstants.kWheelRadius * self.getRightVelocity(),
             )

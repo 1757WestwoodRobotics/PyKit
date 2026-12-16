@@ -1,12 +1,10 @@
 from typing import Callable
 from commands2 import Command, cmd
-from wpilib import Timer
-from wpilib.drive import DifferentialDrive
-
-from subsystems.drive.drive import Drive
-from util.helpfulmath import deadband
+from wpilib import DifferentialDrive, Timer
 
 from subsystems.drive import driveconstants
+from subsystems.drive.drive import Drive
+from util.helpfulmath import deadband
 
 
 class DriveCommands:
@@ -23,13 +21,13 @@ class DriveCommands:
             fwd = deadband(forward(), DriveCommands.deadband)
             rot = deadband(rotation(), DriveCommands.deadband)
 
-            speeds = DifferentialDrive.arcadeDriveIK(fwd, rot, True)
+            speeds = DifferentialDrive.arcade_drive_ik(fwd, rot, True)
             drive.runClosedLoopParameters(
                 speeds.left * driveconstants.kMaxSpeedMetersPerSecond,
                 speeds.right * driveconstants.kMaxSpeedMetersPerSecond,
             )
 
-        return cmd.run(run, drive).withName("Arcade Drive")
+        return cmd.run(run, drive).with_name("Arcade Drive")
 
     @staticmethod
     def feedForwardCharacterization(drive: Drive) -> Command:
@@ -50,18 +48,23 @@ class DriveCommands:
 
         def end(_interrupted: bool):
             n = len(velocitySamples)
+            if n == 0:
+                return
             sumX = sum(velocitySamples)
             sumY = sum(voltageSamples)
             sumXY = sum(velocitySamples[i] * voltageSamples[i] for i in range(n))
             sumX2 = sum(v**2 for v in velocitySamples)
-            kS = (sumY * sumX2 - sumX * sumXY) / (n * sumX2 - sumX * sumX)
-            kV = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX)
+            denom = n * sumX2 - sumX * sumX
+            if denom == 0:
+                return
+            kS = (sumY * sumX2 - sumX * sumXY) / denom
+            kV = (n * sumXY - sumX * sumY) / denom
 
             print("************************************************************")
             print(f"Feed Forward Characterization Results: \nkS = {kS}\nkV = {kV}")
 
         return (
-            cmd.runOnce(setup)
-            .andThen(cmd.run(run, drive).withName("FeedForwardCharacterization"))
-            .finallyDo(end)
+            cmd.run_once(setup)
+            .and_then(cmd.run(run, drive).with_name("FeedForwardCharacterization"))
+            .finally_do(end)
         )

@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from pykit.autolog import autolog
 
+
 @autolog
 @dataclass
 class SuperstructureIOInputs:

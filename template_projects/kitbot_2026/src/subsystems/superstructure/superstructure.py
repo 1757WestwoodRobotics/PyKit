@@ -1,7 +1,11 @@
 from commands2 import Command, Subsystem
 from pykit.logger import Logger
-from subsystems.superstructure.superstructureio import SuperstructureIO, SuperstructureIOInputs
+
 from subsystems.superstructure.superstructureconstants import SuperstructureConstants
+from subsystems.superstructure.superstructureio import (
+    SuperstructureIO,
+    SuperstructureIOInputs,
+)
 
 
 class Superstructure(Subsystem):
@@ -12,13 +16,15 @@ class Superstructure(Subsystem):
 
     def periodic(self) -> None:
         self.io.updateInputs(self.inputs)
-        Logger.processInputs("Superstructure", self.inputs)
+        Logger.process_inputs("Superstructure", self.inputs)
 
     def intake(self) -> Command:
-        return self.runEnd(
+        return self.run_end(
             lambda: (
                 self.io.setFeederVoltage(SuperstructureConstants.intakingFeederVoltage),
-                self.io.setIntakeLauncherVoltage(SuperstructureConstants.intakingIntakeVoltage),
+                self.io.setIntakeLauncherVoltage(
+                    SuperstructureConstants.intakingIntakeVoltage
+                ),
             ),
             lambda: (
                 self.io.setFeederVoltage(0.0),
@@ -27,10 +33,14 @@ class Superstructure(Subsystem):
         )
 
     def eject(self) -> Command:
-        return self.runEnd(
+        return self.run_end(
             lambda: (
-                self.io.setFeederVoltage(-SuperstructureConstants.intakingFeederVoltage),
-                self.io.setIntakeLauncherVoltage(-SuperstructureConstants.intakingIntakeVoltage),
+                self.io.setFeederVoltage(
+                    -SuperstructureConstants.intakingFeederVoltage
+                ),
+                self.io.setIntakeLauncherVoltage(
+                    -SuperstructureConstants.intakingIntakeVoltage
+                ),
             ),
             lambda: (
                 self.io.setFeederVoltage(0.0),
@@ -42,21 +52,29 @@ class Superstructure(Subsystem):
         return (
             self.run(
                 lambda: (
-                    self.io.setFeederVoltage(SuperstructureConstants.spinUpFeederVoltage),
-                    self.io.setIntakeLauncherVoltage(SuperstructureConstants.launchingLauncherVoltage),
+                    self.io.setFeederVoltage(
+                        SuperstructureConstants.spinUpFeederVoltage
+                    ),
+                    self.io.setIntakeLauncherVoltage(
+                        SuperstructureConstants.launchingLauncherVoltage
+                    ),
                 )
             )
-            .withTimeout(SuperstructureConstants.spinUpSeconds)
-            .andThen(
+            .with_timeout(SuperstructureConstants.spinUpSeconds)
+            .and_then(
                 self.run(
                     lambda: (
-                        self.io.setFeederVoltage(SuperstructureConstants.launchingFeederVoltage),
-                        self.io.setIntakeLauncherVoltage(SuperstructureConstants.launchingLauncherVoltage),
+                        self.io.setFeederVoltage(
+                            SuperstructureConstants.launchingFeederVoltage
+                        ),
+                        self.io.setIntakeLauncherVoltage(
+                            SuperstructureConstants.launchingLauncherVoltage
+                        ),
                     )
                 )
             )
-            .finallyDo(
-                lambda interrupted: (
+            .finally_do(
+                lambda _interrupted: (
                     self.io.setFeederVoltage(0.0),
                     self.io.setIntakeLauncherVoltage(0.0),
                 )

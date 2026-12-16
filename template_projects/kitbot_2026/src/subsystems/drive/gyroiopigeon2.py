@@ -1,18 +1,18 @@
-from phoenix6 import BaseStatusSignal
+from phoenix6 import BaseStatusSignal, CANBus
 from phoenix6.configs import Pigeon2Configuration
 from phoenix6.hardware.pigeon2 import Pigeon2
-from wpimath.geometry import Rotation2d
-
-from subsystems.drive.gyroio import GyroIO
-from subsystems.drive import driveconstants
+from wpilib import CANPort
+from wpimath import Rotation2d
 
 from constants import kRobotFrequency
 from constants.math import kRadiansPerDegree
+from subsystems.drive import driveconstants
+from subsystems.drive.gyroio import GyroIO
 
 
 class GyroIOPigeon2(GyroIO):
     def __init__(self) -> None:
-        self.pigeon = Pigeon2(driveconstants.kPigeonCanId)
+        self.pigeon = Pigeon2(driveconstants.kPigeonCanId, CANBus(CANPort.CAN_S0))
         self.pigeon.configurator.apply(Pigeon2Configuration())
         self.pigeon.set_yaw(0.0)
 
@@ -32,7 +32,7 @@ class GyroIOPigeon2(GyroIO):
             self.yaw_velocity,
         ).is_ok()
 
-        inputs.yawPosition = Rotation2d.fromDegrees(self.yaw.value_as_double)
+        inputs.yawPosition = Rotation2d.from_degrees(self.yaw.value_as_double)
         inputs.yawVelocityDegPerSec = (
             self.yaw_velocity.value_as_double * kRadiansPerDegree
         )
