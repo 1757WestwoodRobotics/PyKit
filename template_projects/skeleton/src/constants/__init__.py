@@ -16,4 +16,7 @@ kSimMode = (
     if "LOG_PATH" in os.environ and os.environ["LOG_PATH"] != ""
     else RobotModes.SIMULATION
 )
-kRobotMode = RobotModes.REAL if RobotBase.isReal() else kSimMode
+kRobotMode = RobotModes.REAL if RobotBase.is_real() else kSimMode
+
+kRobotFrequency = 50
+kRobotPeriod = 1.0 / kRobotFrequency

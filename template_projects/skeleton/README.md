@@ -4,7 +4,7 @@ This is a skeleton project for a FRC Robot using the PyKit framework.
 
 ## Basic Usage
 
-Ensure you have [python 3.10+](https://www.python.org/downloads/release/python-31013/) and [uv](https://docs.astral.sh/uv/getting-started/installation/) are installed.
+Ensure you have [python 3.12+](https://www.python.org/downloads/release/python-3120/) and [uv](https://docs.astral.sh/uv/getting-started/installation/) are installed.
 
 ```sh
 uv sync

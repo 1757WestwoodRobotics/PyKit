@@ -1,62 +1,67 @@
-from rev import SparkMax, SparkMaxConfig
-from subsystems.roller.rollerio import RollerIO
-from subsystems.roller import rollerconstants
+from rev import (
+    PersistMode,
+    ResetMode,
+    SparkLowLevel,
+    SparkMax,
+    SparkMaxConfig,
+)
+from wpilib import CANPort
 
 from constants.math import kRadiansPerRevolution, kSecondsPerMinute
-from util.sparkutil import tryUntilOk, isOk
+from subsystems.superstructure import rollerconstants
+from subsystems.superstructure.rollerio import RollerIO
+from util.sparkutil import isOk, tryUntilOk
 
 
 class RollerIOSpark(RollerIO):
     def __init__(self) -> None:
         self.rollerMotor = SparkMax(
-            rollerconstants.kRollerCanId, SparkMax.MotorType.kBrushless
+            CANPort.CAN_S0,
+            rollerconstants.kRollerCanId,
+            SparkLowLevel.MotorType.BRUSHLESS,
         )
-        self.encoder = self.rollerMotor.getEncoder()
+        self.encoder = self.rollerMotor.get_encoder()
 
         config = SparkMaxConfig()
-        config.setIdleMode(SparkMaxConfig.IdleMode.kBrake).smartCurrentLimit(
-            rollerconstants.kCurrentLimit
-        ).voltageCompensation(12.0)
-        config.encoder.positionConversionFactor(
-            kRadiansPerRevolution / rollerconstants.kMotorReduction
-        ).velocityConversionFactor(
-            kRadiansPerRevolution / kSecondsPerMinute / rollerconstants.kMotorReduction
-        ).uvwMeasurementPeriod(
-            10
-        ).uvwAverageDepth(
-            2
-        )
+        config.set_idle_mode(SparkMaxConfig.IdleMode.BRAKE).smart_current_limit(
+            int(rollerconstants.kCurrentLimit)
+        ).voltage_compensation(12.0)
+        config.encoder.quadrature_measurement_period(10).quadrature_average_depth(2)
 
         tryUntilOk(
             5,
             lambda: self.rollerMotor.configure(
                 config,
-                SparkMax.ResetMode.kResetSafeParameters,
-                SparkMax.PersistMode.kPersistParameters,
+                ResetMode.RESET_SAFE_PARAMETERS,
+                PersistMode.PERSIST_PARAMETERS,
             ),
         )
 
     def updateInputs(self, inputs: RollerIO.RollerIOInputs) -> None:
-        isOk(
-            self.rollerMotor,
-            self.encoder.getPosition,
-            lambda v: setattr(inputs, "positionRad", v),
+        posFactor = kRadiansPerRevolution / rollerconstants.kMotorReduction
+        velFactor = (
+            kRadiansPerRevolution / kSecondsPerMinute / rollerconstants.kMotorReduction
         )
         isOk(
             self.rollerMotor,
-            self.encoder.getVelocity,
-            lambda v: setattr(inputs, "velocityRadPerSec", v),
+            self.encoder.get_position,
+            lambda v: setattr(inputs, "positionRad", v * posFactor),
         )
         isOk(
             self.rollerMotor,
-            self.rollerMotor.getAppliedOutput,
+            self.encoder.get_velocity,
+            lambda v: setattr(inputs, "velocityRadPerSec", v * velFactor),
+        )
+        isOk(
+            self.rollerMotor,
+            self.rollerMotor.get_applied_output,
             lambda v: setattr(inputs, "appliedVolts", v * 12.0),
         )
         isOk(
             self.rollerMotor,
-            self.rollerMotor.getOutputCurrent,
+            self.rollerMotor.get_output_current,
             lambda v: setattr(inputs, "currentAmps", v),
         )
 
     def setVoltage(self, volts: float) -> None:
-        pass
+        self.rollerMotor.set_voltage(volts)

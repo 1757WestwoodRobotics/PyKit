@@ -1,56 +1,64 @@
-from rev import ClosedLoopSlot, SparkMax, SparkMaxConfig
-from subsystems.drive.driveio import DriveIO
-from subsystems.drive import driveconstants
-
+from rev import (
+    ClosedLoopSlot,
+    PersistMode,
+    ResetMode,
+    SparkBase,
+    SparkLowLevel,
+    SparkMax,
+    SparkMaxConfig,
+)
+from wpilib import CANPort
 
 from constants.math import kRadiansPerRevolution, kSecondsPerMinute
-from util.sparkutil import tryUntilOk, isOk, isOkMulti
+from subsystems.drive import driveconstants
+from subsystems.drive.driveio import DriveIO
+from util.sparkutil import isOk, isOkMulti, tryUntilOk
 
 
 class DriveIOSpark(DriveIO):
 
     def __init__(self) -> None:
         self.leftLeader = SparkMax(
-            driveconstants.kLeftLeaderCanId, SparkMax.MotorType.kBrushless
+            CANPort.CAN_S0,
+            driveconstants.kLeftLeaderCanId,
+            SparkLowLevel.MotorType.BRUSHLESS,
         )
         self.rightLeader = SparkMax(
-            driveconstants.kRightLeaderCanId, SparkMax.MotorType.kBrushless
+            CANPort.CAN_S0,
+            driveconstants.kRightLeaderCanId,
+            SparkLowLevel.MotorType.BRUSHLESS,
         )
         self.leftFollower = SparkMax(
-            driveconstants.kLeftFollowerCanId, SparkMax.MotorType.kBrushless
+            CANPort.CAN_S0,
+            driveconstants.kLeftFollowerCanId,
+            SparkLowLevel.MotorType.BRUSHLESS,
         )
         self.rightFollower = SparkMax(
-            driveconstants.kRightFollowerCanId, SparkMax.MotorType.kBrushless
+            CANPort.CAN_S0,
+            driveconstants.kRightFollowerCanId,
+            SparkLowLevel.MotorType.BRUSHLESS,
         )
 
-        self.leftEncoder = self.leftLeader.getEncoder()
-        self.rightEncoder = self.rightLeader.getEncoder()
+        self.leftEncoder = self.leftLeader.get_encoder()
+        self.rightEncoder = self.rightLeader.get_encoder()
 
-        self.leftController = self.leftLeader.getClosedLoopController()
-        self.rightController = self.rightLeader.getClosedLoopController()
+        self.leftController = self.leftLeader.get_closed_loop_controller()
+        self.rightController = self.rightLeader.get_closed_loop_controller()
 
         config = SparkMaxConfig()
-        config.setIdleMode(SparkMaxConfig.IdleMode.kBrake).smartCurrentLimit(
-            driveconstants.kCurrentLimit
-        ).voltageCompensation(12.0)
-        config.closedLoop.pidf(driveconstants.kRealKp, 0.0, driveconstants.kRealKd, 0.0)
-        config.encoder.positionConversionFactor(
-            kRadiansPerRevolution / driveconstants.kMotorReduction
-        ).velocityConversionFactor(
-            kRadiansPerRevolution / kSecondsPerMinute / driveconstants.kMotorReduction
-        ).uvwMeasurementPeriod(
-            10
-        ).uvwAverageDepth(
-            2
-        )
+        config.set_idle_mode(SparkMaxConfig.IdleMode.BRAKE).smart_current_limit(
+            int(driveconstants.kCurrentLimit)
+        ).voltage_compensation(12.0)
+        config.closed_loop.pid(driveconstants.kRealKp, 0.0, driveconstants.kRealKd)
+        config.encoder.quadrature_measurement_period(10).quadrature_average_depth(2)
 
         config.inverted(driveconstants.kLeftInverted)
         tryUntilOk(
             5,
             lambda: self.leftLeader.configure(
                 config,
-                SparkMax.ResetMode.kResetSafeParameters,
-                SparkMax.PersistMode.kPersistParameters,
+                ResetMode.RESET_SAFE_PARAMETERS,
+                PersistMode.PERSIST_PARAMETERS,
             ),
         )
 
@@ -59,8 +67,8 @@ class DriveIOSpark(DriveIO):
             5,
             lambda: self.rightLeader.configure(
                 config,
-                SparkMax.ResetMode.kResetSafeParameters,
-                SparkMax.PersistMode.kPersistParameters,
+                ResetMode.RESET_SAFE_PARAMETERS,
+                PersistMode.PERSIST_PARAMETERS,
             ),
         )
 
@@ -69,8 +77,8 @@ class DriveIOSpark(DriveIO):
             5,
             lambda: self.leftFollower.configure(
                 config,
-                SparkMax.ResetMode.kResetSafeParameters,
-                SparkMax.PersistMode.kPersistParameters,
+                ResetMode.RESET_SAFE_PARAMETERS,
+                PersistMode.PERSIST_PARAMETERS,
             ),
         )
 
@@ -79,25 +87,30 @@ class DriveIOSpark(DriveIO):
             5,
             lambda: self.rightFollower.configure(
                 config,
-                SparkMax.ResetMode.kResetSafeParameters,
-                SparkMax.PersistMode.kPersistParameters,
+                ResetMode.RESET_SAFE_PARAMETERS,
+                PersistMode.PERSIST_PARAMETERS,
             ),
         )
 
     def updateInputs(self, inputs: DriveIO.DriveIOInputs) -> None:
+        posFactor = kRadiansPerRevolution / driveconstants.kMotorReduction
+        velFactor = (
+            kRadiansPerRevolution / kSecondsPerMinute / driveconstants.kMotorReduction
+        )
+
         isOk(
             self.leftLeader,
-            self.leftEncoder.getPosition,
-            lambda v: setattr(inputs, "leftPositionRad", v),
+            self.leftEncoder.get_position,
+            lambda v: setattr(inputs, "leftPositionRad", v * posFactor),
         )
         isOk(
             self.leftLeader,
-            self.leftEncoder.getVelocity,
-            lambda v: setattr(inputs, "leftVelocityRadPerSec", v),
+            self.leftEncoder.get_velocity,
+            lambda v: setattr(inputs, "leftVelocityRadPerSec", v * velFactor),
         )
         isOkMulti(
             self.leftLeader,
-            [self.leftLeader.getAppliedOutput, self.leftLeader.getBusVoltage],
+            [self.leftLeader.get_applied_output, self.leftLeader.get_bus_voltage],
             lambda multiResults: setattr(
                 inputs,
                 "leftAppliedVolts",
@@ -106,7 +119,10 @@ class DriveIOSpark(DriveIO):
         )
         isOkMulti(
             self.leftLeader,
-            [self.leftLeader.getOutputCurrent, self.leftFollower.getOutputCurrent],
+            [
+                self.leftLeader.get_output_current,
+                self.leftFollower.get_output_current,
+            ],
             lambda multiResults: setattr(
                 inputs,
                 "leftCurrentAmps",
@@ -116,17 +132,17 @@ class DriveIOSpark(DriveIO):
 
         isOk(
             self.rightLeader,
-            self.rightEncoder.getPosition,
-            lambda v: setattr(inputs, "rightPositionRad", v),
+            self.rightEncoder.get_position,
+            lambda v: setattr(inputs, "rightPositionRad", v * posFactor),
         )
         isOk(
             self.rightLeader,
-            self.rightEncoder.getVelocity,
-            lambda v: setattr(inputs, "rightVelocityRadPerSec", v),
+            self.rightEncoder.get_velocity,
+            lambda v: setattr(inputs, "rightVelocityRadPerSec", v * velFactor),
         )
         isOkMulti(
             self.rightLeader,
-            [self.rightLeader.getAppliedOutput, self.rightLeader.getBusVoltage],
+            [self.rightLeader.get_applied_output, self.rightLeader.get_bus_voltage],
             lambda multiResults: setattr(
                 inputs,
                 "rightAppliedVolts",
@@ -135,7 +151,10 @@ class DriveIOSpark(DriveIO):
         )
         isOkMulti(
             self.rightLeader,
-            [self.rightLeader.getOutputCurrent, self.rightFollower.getOutputCurrent],
+            [
+                self.rightLeader.get_output_current,
+                self.rightFollower.get_output_current,
+            ],
             lambda multiResults: setattr(
                 inputs,
                 "rightCurrentAmps",
@@ -144,8 +163,8 @@ class DriveIOSpark(DriveIO):
         )
 
     def setVoltage(self, leftVolts: float, rightVolts: float) -> None:
-        self.leftLeader.setVoltage(leftVolts)
-        self.rightLeader.setVoltage(rightVolts)
+        self.leftLeader.set_voltage(leftVolts)
+        self.rightLeader.set_voltage(rightVolts)
 
     def setVelocity(
         self,
@@ -154,15 +173,18 @@ class DriveIOSpark(DriveIO):
         leftFFVolts: float,
         rightFFVolts: float,
     ) -> None:
-        self.leftController.setReference(
-            leftRadPerSec,
-            SparkMax.ControlType.kVelocity,
-            ClosedLoopSlot.kSlot0,
+        radPerSecToMotorRpm = (
+            driveconstants.kMotorReduction * kSecondsPerMinute / kRadiansPerRevolution
+        )
+        self.leftController.set_setpoint(
+            leftRadPerSec * radPerSecToMotorRpm,
+            SparkBase.ControlType.VELOCITY,
+            ClosedLoopSlot.SLOT0,
             leftFFVolts,
         )
-        self.rightController.setReference(
-            rightRadPerSec,
-            SparkMax.ControlType.kVelocity,
-            ClosedLoopSlot.kSlot0,
+        self.rightController.set_setpoint(
+            rightRadPerSec * radPerSecToMotorRpm,
+            SparkBase.ControlType.VELOCITY,
+            ClosedLoopSlot.SLOT0,
             rightFFVolts,
         )

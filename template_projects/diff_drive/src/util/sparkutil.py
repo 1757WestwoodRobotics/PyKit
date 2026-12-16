@@ -6,7 +6,7 @@ from rev import REVLibError, SparkBase
 def tryUntilOk(attemps: int, command: Callable[[], REVLibError]):
     for _ in range(attemps):
         error = command()
-        if error == REVLibError.kOk:
+        if error == REVLibError.OK:
             break
 
 
@@ -14,7 +14,7 @@ def isOk(
     spark: SparkBase, supplier: Callable[[], float], consumer: Callable[[float], None]
 ):
     value = supplier()
-    if spark.getLastError() == REVLibError.kOk:
+    if spark.get_last_error() == REVLibError.OK:
         consumer(value)
 
 
@@ -26,7 +26,7 @@ def isOkMulti(
     values: list[float] = []
     for supplier in suppliers:
         values.append(supplier())
-        if spark.getLastError() is not REVLibError.kOk:
+        if spark.get_last_error() is not REVLibError.OK:
             return
 
     consumer(values)

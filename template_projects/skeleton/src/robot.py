@@ -1,91 +1,92 @@
 #!/usr/bin/env python3
 
 import os
-import constants
-from pykit.wpilog.wpilogwriter import WPILOGWriter
-from pykit.wpilog.wpilogreader import WPILOGReader
-from pykit.networktables.nt4Publisher import NT4Publisher
+import wpilib
 from pykit.loggedrobot import LoggedRobot
 from pykit.logger import Logger
+from pykit.networktables.nt4publisher import NT4Publisher
+from pykit.wpilog.wpilogreader import WPILOGReader
+from pykit.wpilog.wpilogwriter import WPILOGWriter
 
-import wpilib
+import constants
 
 
 class Robot(LoggedRobot):
     def __init__(self) -> None:
         super().__init__()
-        Logger.recordMetadata("Robot", "PyKitRobot")
+        Logger.record_metadata("Robot", "PyKitRobot")
 
         match constants.kRobotMode:
             case constants.RobotModes.REAL:
-                deploy_config = wpilib.deployinfo.getDeployData()
+                deploy_config = wpilib.deployinfo.get_deploy_data()
                 if deploy_config is not None:
-                    Logger.recordMetadata(
+                    Logger.record_metadata(
                         "Deploy Host", deploy_config.get("deploy-host", "")
                     )
-                    Logger.recordMetadata(
+                    Logger.record_metadata(
                         "Deploy User", deploy_config.get("deploy-user", "")
                     )
-                    Logger.recordMetadata(
+                    Logger.record_metadata(
                         "Deploy Date", deploy_config.get("deploy-date", "")
                     )
-                    Logger.recordMetadata(
+                    Logger.record_metadata(
                         "Code Path", deploy_config.get("code-path", "")
                     )
-                    Logger.recordMetadata("Git Hash", deploy_config.get("git-hash", ""))
-                    Logger.recordMetadata(
+                    Logger.record_metadata(
+                        "Git Hash", deploy_config.get("git-hash", "")
+                    )
+                    Logger.record_metadata(
                         "Git Branch", deploy_config.get("git-branch", "")
                     )
-                    Logger.recordMetadata(
+                    Logger.record_metadata(
                         "Git Description", deploy_config.get("git-desc", "")
                     )
-                Logger.addDataReciever(NT4Publisher(True))
-                Logger.addDataReciever(WPILOGWriter())
+                Logger.add_data_receiver(NT4Publisher(True))
+                Logger.add_data_receiver(WPILOGWriter())
             case constants.RobotModes.SIMULATION:
-                Logger.addDataReciever(NT4Publisher(True))
+                Logger.add_data_receiver(NT4Publisher(True))
             case constants.RobotModes.REPLAY:
-                self.useTiming = False  # run as fast as possible
-                log_path = os.environ["LOG_PATH"]
-                log_path = os.path.abspath(log_path)
+                self.set_use_timing(False)  # run as fast as possible
+                log_path = os.path.abspath(os.environ["LOG_PATH"])
                 print(f"Starting log from {log_path}")
-                Logger.setReplaySource(WPILOGReader(log_path))
-                Logger.addDataReciever(WPILOGWriter(log_path[:-7] + "_sim.wpilog"))
+                Logger.set_replay_source(WPILOGReader(log_path))
+                Logger.add_data_receiver(WPILOGWriter(log_path[:-7] + "_sim.wpilog"))
 
         Logger.start()
 
-    def robotPeriodic(self) -> None:
+    def robot_periodic(self) -> None:
         pass
 
-    def disabledInit(self) -> None:
+    def disabled_init(self) -> None:
         pass
 
-    def disabledPeriodic(self) -> None:
+    def disabled_periodic(self) -> None:
         pass
 
-    def autonomousInit(self) -> None:
+    def autonomous_init(self) -> None:
         pass
 
-    def autonomousPeriodic(self) -> None:
+    def autonomous_periodic(self) -> None:
         pass
 
-    def teleopInit(self) -> None:
+    def teleop_init(self) -> None:
         pass
 
-    def teleopPeriodic(self) -> None:
+    def teleop_periodic(self) -> None:
         pass
 
-    def testInit(self) -> None:
+    def test_init(self) -> None:
         pass
 
-    def testPeriodic(self) -> None:
+    def test_periodic(self) -> None:
         pass
 
-    def simulationInit(self) -> None:
+    def simulation_init(self) -> None:
         pass
 
-    def simulationPeriodic(self) -> None:
+    def simulation_periodic(self) -> None:
         pass
 
 
 if __name__ == "__main__":
-    wpilib.run(Robot)
+    wpilib.RobotBase.main(Robot)

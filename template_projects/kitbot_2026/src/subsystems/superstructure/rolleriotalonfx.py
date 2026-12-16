@@ -1,22 +1,22 @@
-from phoenix6 import BaseStatusSignal
+from phoenix6 import BaseStatusSignal, CANBus
 from phoenix6.configs import TalonFXConfiguration
 from phoenix6.configs.talon_fx_configs import NeutralModeValue
 from phoenix6.controls import VoltageOut
 from phoenix6.hardware.talon_fx import TalonFX
-from subsystems.roller.rollerio import RollerIO
-from subsystems.roller import rollerconstants
-
-from util.phoenixutil import tryUntilOk
+from wpilib import CANPort
 
 from constants import kRobotFrequency
 from constants.math import kRadiansPerRevolution
+from subsystems.superstructure import rollerconstants
+from subsystems.superstructure.rollerio import RollerIO
+from util.phoenixutil import tryUntilOk
 
 
 class RollerIOTalonFX(RollerIO):
     voltageRequest: VoltageOut = VoltageOut(0)
 
     def __init__(self) -> None:
-        self.rollerMotor = TalonFX(rollerconstants.kRollerCanId)
+        self.rollerMotor = TalonFX(rollerconstants.kRollerCanId, CANBus(CANPort.CAN_S0))
 
         config = TalonFXConfiguration()
         config.current_limits.supply_current_limit = rollerconstants.kCurrentLimit

@@ -1,16 +1,17 @@
+from phoenix6 import BaseStatusSignal, CANBus
 from phoenix6.configs import TalonFXConfiguration
 from phoenix6.configs.talon_fx_configs import InvertedValue, NeutralModeValue
 from phoenix6.controls.follower import Follower
 from phoenix6.controls.velocity_voltage import VelocityVoltage
 from phoenix6.controls.voltage_out import VoltageOut
-from phoenix6.hardware.core.core_talon_fx import BaseStatusSignal
 from phoenix6.hardware.talon_fx import TalonFX
-from subsystems.drive.driveio import DriveIO
-from subsystems.drive import driveconstants
+from phoenix6.signals import MotorAlignmentValue
+from wpilib import CANPort
 
 from constants import kRobotFrequency
 from constants.math import kRadiansPerRevolution
-
+from subsystems.drive import driveconstants
+from subsystems.drive.driveio import DriveIO
 from util.phoenixutil import tryUntilOk
 
 
@@ -19,10 +20,11 @@ class DriveIOTalonFX(DriveIO):
     velocityRequest: VelocityVoltage = VelocityVoltage(0)
 
     def __init__(self) -> None:
-        self.leftLeader = TalonFX(driveconstants.kLeftLeaderCanId)
-        self.leftFollower = TalonFX(driveconstants.kLeftFollowerCanId)
-        self.rightLeader = TalonFX(driveconstants.kRightLeaderCanId)
-        self.rightFollower = TalonFX(driveconstants.kRightFollowerCanId)
+        canbus = CANBus(CANPort.CAN_S0)
+        self.leftLeader = TalonFX(driveconstants.kLeftLeaderCanId, canbus)
+        self.leftFollower = TalonFX(driveconstants.kLeftFollowerCanId, canbus)
+        self.rightLeader = TalonFX(driveconstants.kRightLeaderCanId, canbus)
+        self.rightFollower = TalonFX(driveconstants.kRightFollowerCanId, canbus)
 
         config = TalonFXConfiguration()
         config.current_limits.supply_current_limit = driveconstants.kCurrentLimit
@@ -50,8 +52,12 @@ class DriveIOTalonFX(DriveIO):
         tryUntilOk(5, lambda: self.rightLeader.configurator.apply(config, 0.25))
         tryUntilOk(5, lambda: self.rightFollower.configurator.apply(config, 0.25))
 
-        self.leftFollower.set_control(Follower(self.leftLeader.device_id, False))
-        self.rightFollower.set_control(Follower(self.rightLeader.device_id, False))
+        self.leftFollower.set_control(
+            Follower(self.leftLeader.device_id, MotorAlignmentValue.ALIGNED)
+        )
+        self.rightFollower.set_control(
+            Follower(self.rightLeader.device_id, MotorAlignmentValue.ALIGNED)
+        )
 
         self.leftPosition = self.leftLeader.get_position()
         self.leftVelocity = self.leftLeader.get_velocity()

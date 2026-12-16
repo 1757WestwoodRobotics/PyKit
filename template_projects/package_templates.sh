@@ -6,7 +6,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-ROBOTPY_VERSION="2026.1.1"
+ROBOTPY_VERSION="2027.0.0a8"
 PROJECTS=(kitbot_2025 kitbot_2026 diff_drive skeleton)
 
 mkdir -p generated

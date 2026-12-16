@@ -1,10 +1,10 @@
-# PyKit Kitbot 2025 Project
+# PyKit Kitbot 2026 Project
 
-This is a robot project using PyKit for the 2025 FRC season Kitbot.
+This is a robot project using PyKit for the 2026 FRC season Kitbot.
 
 ## Basic Usage
 
-Ensure you have [python 3.10+](https://www.python.org/downloads/release/python-31013/) and [uv](https://docs.astral.sh/uv/getting-started/installation/) are installed.
+Ensure you have [python 3.12+](https://www.python.org/downloads/release/python-3120/) and [uv](https://docs.astral.sh/uv/getting-started/installation/) are installed.
 
 ```sh
 uv sync

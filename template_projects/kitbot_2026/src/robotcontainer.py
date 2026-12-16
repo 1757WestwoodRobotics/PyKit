@@ -1,29 +1,31 @@
 from typing import Optional
 from commands2 import Command, cmd
-from commands2.sysid import SysIdRoutine
 from commands2.button import CommandXboxController
-from pykit.networktables.loggeddashboardchooser import LoggedDashboardChooser
-from pathplannerlib.auto import AutoBuilder, NamedCommands
+from commands2.sysid import SysIdRoutine
+from pykit.networktables.loggednetworkchooser import LoggedNetworkChooser
 
+import constants
 from commands.drivecommands import DriveCommands
 from subsystems.drive.drive import Drive
 from subsystems.drive.driveio import DriveIO
 from subsystems.drive.driveiosim import DriveIOSim
 from subsystems.drive.gyroio import GyroIO
 from subsystems.drive.gyroiopigeon2 import GyroIOPigeon2
-
 from subsystems.superstructure.superstructure import Superstructure
 from subsystems.superstructure.superstructureio import SuperstructureIO
 from subsystems.superstructure.superstructureiosim import SuperstructureIOSim
 
-import constants
+try:
+    from pathplannerlib.auto import NamedCommands
+except ImportError:
+    NamedCommands = None
 
 
 class RobotContainer:
     def __init__(self) -> None:
         match constants.kRobotMode:
             case constants.RobotModes.REAL:
-                # Real hardware IO implementations can be passed here (e.g. TalonSRX, REV, Phoenix 6)
+                # Real hardware IO implementations can be passed here (e.g. REV, Phoenix 6)
                 self.drive = Drive(DriveIOSim(), GyroIOPigeon2())
                 self.superstructure = Superstructure(SuperstructureIOSim())
             case constants.RobotModes.SIMULATION:
@@ -33,50 +35,54 @@ class RobotContainer:
                 self.drive = Drive(DriveIO(), GyroIO())
                 self.superstructure = Superstructure(SuperstructureIO())
 
-        NamedCommands.registerCommand(
-            "Launch", self.superstructure.launch().withTimeout(6.0)
-        )
+        if NamedCommands is not None:
+            NamedCommands.registerCommand(
+                "Launch", self.superstructure.launch().with_timeout(6.0)
+            )
 
-        self.autoChooser: LoggedDashboardChooser[Command] = LoggedDashboardChooser(
+        self.autoChooser: LoggedNetworkChooser[Command] = LoggedNetworkChooser(
             "Auto Choices"
         )
-        self.autoChooser.setDefaultOption("Do Nothing", cmd.none())
-
-        self.autoChooser.addOption(
+        self.autoChooser.add_default("Do Nothing", cmd.none())
+        self.autoChooser.add(
+            "Launch",
+            self.superstructure.launch().with_timeout(6.0).with_name("Launch"),
+        )
+        self.autoChooser.add(
             "Drive Simple FF Characterization",
             DriveCommands.feedForwardCharacterization(self.drive),
         )
-        self.autoChooser.addOption(
+        self.autoChooser.add(
             "Drive SysId (Quasistatic Forward)",
-            self.drive.sysIdQuasistatic(SysIdRoutine.Direction.kForward),
+            self.drive.sysIdQuasistatic(SysIdRoutine.Direction.FORWARD),
         )
-        self.autoChooser.addOption(
+        self.autoChooser.add(
             "Drive SysId (Quasistatic Reverse)",
-            self.drive.sysIdQuasistatic(SysIdRoutine.Direction.kReverse),
+            self.drive.sysIdQuasistatic(SysIdRoutine.Direction.REVERSE),
         )
-        self.autoChooser.addOption(
+        self.autoChooser.add(
             "Drive SysId (Dynamic Forward)",
-            self.drive.sysIdDynamic(SysIdRoutine.Direction.kForward),
+            self.drive.sysIdDynamic(SysIdRoutine.Direction.FORWARD),
         )
-        self.autoChooser.addOption(
+        self.autoChooser.add(
             "Drive SysId (Dynamic Reverse)",
-            self.drive.sysIdDynamic(SysIdRoutine.Direction.kReverse),
+            self.drive.sysIdDynamic(SysIdRoutine.Direction.REVERSE),
         )
 
         self.controller = CommandXboxController(0)
         self.configureButtonBindings()
 
     def configureButtonBindings(self) -> None:
-        self.drive.setDefaultCommand(
+        self.drive.set_default_command(
             DriveCommands.arcadeDrive(
                 self.drive,
-                lambda: -self.controller.getLeftY(),
-                lambda: -self.controller.getRightX(),
+                lambda: -self.controller.get_left_y(),
+                lambda: -self.controller.get_right_x(),
             )
         )
-        self.controller.leftBumper().whileTrue(self.superstructure.intake())
-        self.controller.rightBumper().whileTrue(self.superstructure.launch())
-        self.controller.a().whileTrue(self.superstructure.eject())
+        self.controller.left_bumper().while_true(self.superstructure.intake())
+        self.controller.right_bumper().while_true(self.superstructure.launch())
+        self.controller.a().while_true(self.superstructure.eject())
 
     def getAutonomousCommand(self) -> Optional[Command]:
-        return self.autoChooser.getSelected()
+        return self.autoChooser.get()
