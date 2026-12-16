@@ -1,8 +1,8 @@
 sphinx
 furo
-pyntcore >=2025.3.2.2
-robotpy-wpimath >=2025.3.2.2
-robotpy-wpiutil >=2025.3.2.2
-wpilib>=2025.3.2.2
-robotpy-hal >=2025.3.2.2
-pyfrc >= 2025.1.0
+pyntcore >=2027.0.0a8
+robotpy-wpimath >=2027.0.0a8
+robotpy-wpiutil >=2027.0.0a8
+robotpy-wpilog >=2027.0.0a8
+wpilib >=2027.0.0a8
+robotpy-hal >=2027.0.0a8

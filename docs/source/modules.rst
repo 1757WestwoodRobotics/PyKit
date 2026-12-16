@@ -2,11 +2,6 @@ pykit package
 =============
 
 .. toctree::
-   :maxdepth: 2
+   :maxdepth: 4
 
    pykit
-    pykit.autolog
-    pykit.logdatareciever
-    pykit.loggedrobot
-    pykit.logger
-    pykit.logreplaysource
