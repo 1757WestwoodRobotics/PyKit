@@ -1,6 +1,13 @@
 import hal
 import hal.simulation as hsim
-from wpilib import Alliance, DriverStationBackend, MatchState, MatchType, POVDirection
+from wpilib import (
+    Alliance,
+    DriverStationBackend,
+    MatchState,
+    MatchType,
+    POVDirection,
+    RobotState,
+)
 from wpilib.simulation import DriverStationSim
 
 from pykit.logtable import LogTable
@@ -58,13 +65,13 @@ class LoggedDriverStation:
         table.put("MatchType", MatchState.get_match_type().value)
         table.put("MatchTime", float(MatchState.get_match_time()), unit="seconds")
 
-        table.put("Enabled", DriverStationBackend.is_enabled())
-        table.put("RobotMode", DriverStationBackend.get_robot_mode().value)
-        table.put("OpModeId", DriverStationBackend.get_opmode_id())
-        table.put("OpMode", DriverStationBackend.get_opmode() or "")
-        table.put("EmergencyStop", DriverStationBackend.is_e_stopped())
-        table.put("FMSAttached", DriverStationBackend.is_fms_attached())
-        table.put("DSAttached", DriverStationBackend.is_ds_attached())
+        table.put("Enabled", RobotState.is_enabled())
+        table.put("RobotMode", RobotState.get_robot_mode().value)
+        table.put("OpModeId", RobotState.get_opmode_id())
+        table.put("OpMode", RobotState.get_opmode() or "")
+        table.put("EmergencyStop", RobotState.is_e_stopped())
+        table.put("FMSAttached", RobotState.is_fms_attached())
+        table.put("DSAttached", RobotState.is_ds_attached())
 
         for port in range(DriverStationBackend.JOYSTICK_PORTS):
             pref = _JOYSTICK_PREFIXES[port]

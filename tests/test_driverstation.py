@@ -1,6 +1,6 @@
 import hal
 import hal.simulation as hsim
-from wpilib import DriverStationBackend, MatchState, POVDirection
+from wpilib import DriverStationBackend, MatchState, POVDirection, RobotState
 from wpilib.simulation import DriverStationSim
 
 from pykit.inputs.loggableds import LoggedDriverStation
@@ -9,7 +9,10 @@ from pykit.logtable import LogTable
 
 def test_driverstation_save_and_load():
     DriverStationSim.reset_data()
-    DriverStationBackend.observe_user_program_starting()
+    observe_starting = getattr(
+        RobotState, "observe_user_program_starting", None
+    ) or getattr(DriverStationBackend, "observe_user_program_starting")
+    observe_starting()
     DriverStationSim.set_match_number(42)
     DriverStationSim.set_event_name("NE District Championship")
     DriverStationSim.set_game_data("LRL")
@@ -53,9 +56,9 @@ def test_driverstation_save_and_load():
     assert MatchState.get_match_number() == 42
     assert MatchState.get_event_name() == "NE District Championship"
     assert MatchState.get_game_data() == "LRL"
-    assert DriverStationBackend.is_enabled() is True
-    assert DriverStationBackend.get_robot_mode() == hal.RobotMode.TELEOPERATED
-    assert DriverStationBackend.is_ds_attached() is True
+    assert RobotState.is_enabled() is True
+    assert RobotState.get_robot_mode() == hal.RobotMode.TELEOPERATED
+    assert RobotState.is_ds_attached() is True
     assert DriverStationBackend.get_stick_buttons(0) == 5
     assert DriverStationBackend.get_stick_axis(0, 0) == 0.75
     assert DriverStationBackend.get_stick_pov(0, 0) == POVDirection.RIGHT
@@ -63,7 +66,10 @@ def test_driverstation_save_and_load():
 
 def test_driverstation_touchpads_roundtrip_and_zeroing():
     DriverStationSim.reset_data()
-    DriverStationBackend.observe_user_program_starting()
+    observe_starting = getattr(
+        RobotState, "observe_user_program_starting", None
+    ) or getattr(DriverStationBackend, "observe_user_program_starting")
+    observe_starting()
     hsim.set_joystick_touchpad_counts(0, 1, 2)
     hsim.set_joystick_touchpad_finger(0, 0, 0, True, 0.25, 0.75)
     hsim.set_joystick_touchpad_finger(0, 0, 1, False, 0.0, 0.0)
