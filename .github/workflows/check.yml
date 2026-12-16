@@ -11,17 +11,22 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: psf/black@stable
-        with:
-          options: "--check"
       - name: Install uv
         uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Format check w/ Black
+        run: uv run --with black black --check src/pykit tests template_projects
+      - name: Run unit tests w/ Pytest
+        run: uv run pytest -v
       - name: Analyze repo w/ Pylint
-        run: uvx pylint $(git ls-files '*.py')
+        run: uv run --with pylint pylint src/pykit tests
       - name: Type check repo w/ Mypy
-        run: uvx mypy .
+        run: |
+          MYPYPATH=src uv run --with mypy mypy -p pykit
+          MYPYPATH=src uv run --with mypy mypy tests
