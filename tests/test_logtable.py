@@ -57,3 +57,26 @@ def test_logtable_clone_and_io_traits():
     assert "NewKey" not in original.get_all(False)
     assert LogDataReceiver().get_file_fault() is False
     assert LogReplaySource.timestamp_key == "/Timestamp"
+
+
+def test_logtable_insert_failure_throttled_with_traceback(capsys, monkeypatch):
+    from pykit import logtable
+
+    logtable._last_insert_failure_times.clear()
+    now = [100.0]
+    monkeypatch.setattr(logtable.time, "monotonic", lambda: now[0])
+
+    table = LogTable(1_000_000, "/")
+    table.put("Val", 0)
+    table.put("Val", 0.0)
+    first_out = capsys.readouterr().out
+    assert "Failed to insert 0.0 for /Val" in first_out
+    assert "test_logtable_insert_failure_throttled_with_traceback" in first_out
+
+    now[0] = 104.9
+    table.put("Val", 0.0)
+    assert capsys.readouterr().out == ""
+
+    now[0] = 105.0
+    table.put("Val", 0.0)
+    assert "Failed to insert 0.0 for /Val" in capsys.readouterr().out
