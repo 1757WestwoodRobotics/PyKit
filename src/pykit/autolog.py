@@ -138,10 +138,6 @@ class AutoLogOutputManager:
         if members is None:
             return
 
-        prefix = table.prefix
-        if not prefix.endswith("/"):
-            prefix = prefix + "/"
-
         for member_spec in members:
             if member_spec.is_method:
                 if member_spec.unbound_callable is not None:
@@ -151,10 +147,10 @@ class AutoLogOutputManager:
             else:
                 value = getattr(instance, member_spec.name)
 
-            full_key = prefix + member_spec.key.lstrip("/")
+            key = member_spec.key.lstrip("/")
 
             if hasattr(value, "WPIStruct") or is_wpistruct_array(value):
-                table.put(full_key, value, unit=member_spec.unit)
+                table.put(key, value, unit=member_spec.unit)
             else:
                 if member_spec.log_type is not None:
                     log_value = LogValue.with_type(
@@ -167,7 +163,7 @@ class AutoLogOutputManager:
                     log_value = LogValue(
                         value, member_spec.custom_type, member_spec.unit
                     )
-                table.put_value(full_key, log_value)
+                table.put_value(key, log_value)
 
 
 def autolog_output(

@@ -104,11 +104,15 @@ def test_autolog_to_from_log_roundtrip():
 
 
 def test_autolog_output_manager():
-    table = LogTable(1_000_000, "/RealOutputs")
+    root = LogTable(1_000_000, "/")
+    table = root.get_subtable("RealOutputs")
     drive = MockDriveSubsystem()
     drive.speed = 7.2
 
     AutoLogOutputManager.publish_all(table)
 
-    assert table.get_double("/RealOutputs/Drive/Speed", 0.0) == 7.2
-    assert table.get_boolean("/RealOutputs/Drive/IsActive", False) is True
+    assert table.get_double("Drive/Speed", 0.0) == 7.2
+    assert table.get_boolean("Drive/IsActive", False) is True
+    assert "/RealOutputs/Drive/Speed" in root.data
+    assert "/RealOutputs//RealOutputs/Drive/Speed" not in root.data
+    assert "/RealOutputs/RealOutputs/Drive/Speed" not in root.data
