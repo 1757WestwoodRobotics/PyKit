@@ -1,8 +1,13 @@
+import time
+import traceback
 from typing import Any, Optional, Set, cast
 
 from wpiutil import wpistruct
 
 from pykit.logvalue import LogValue
+
+_INSERT_FAILURE_LOG_INTERVAL_SECS = 5.0
+_last_insert_failure_times: dict[str, float] = {}
 
 
 def is_wpistruct_array(value: Any) -> bool:
@@ -146,7 +151,18 @@ class LogTable:
         ):
             self.data[full_key] = log_value
         else:
-            print(f"Failed to insert {log_value.value}")
+            now = time.monotonic()
+            last_logged = _last_insert_failure_times.get(full_key)
+            if (
+                last_logged is None
+                or (now - last_logged) >= _INSERT_FAILURE_LOG_INTERVAL_SECS
+            ):
+                _last_insert_failure_times[full_key] = now
+                stack = "".join(traceback.format_stack())
+                print(
+                    f"Failed to insert {log_value.value} for {full_key}:\n{stack}",
+                    end="",
+                )
 
     def get(self, key: str, default_value: Any) -> Any:
         """Gets a raw value from the table."""
