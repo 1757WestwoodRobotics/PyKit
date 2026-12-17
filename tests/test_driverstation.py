@@ -35,7 +35,7 @@ def test_driverstation_save_and_load():
     assert table.get_string("EventName", "") == "NE District Championship"
     assert table.get_string("GameData", "") == "LRL"
     assert table.get_boolean("Enabled", False) is True
-    assert table.get_integer("RobotMode", -1) == hal.RobotMode.TELEOPERATED.value
+    assert table.get_string("RobotMode", "") == hal.RobotMode.TELEOPERATED.name
     assert table.get_boolean("DSAttached", False) is True
 
     assert table.get_integer("Joystick0/ButtonValues", 0) == 5
