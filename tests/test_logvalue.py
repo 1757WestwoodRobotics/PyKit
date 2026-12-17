@@ -1,3 +1,5 @@
+from wpiutil import Color, Color8Bit
+
 from pykit.logvalue import LogValue
 
 
@@ -70,3 +72,12 @@ def test_logvalue_wpilog_and_nt4_type_strings():
     )
     assert LogValue.LoggableType.from_nt4_type("int") == LogValue.LoggableType.INTEGER
     assert LogValue.with_type(LogValue.LoggableType.INTEGER, 42) == v_int
+
+
+def test_logvalue_color_types():
+    c = Color(0.5, 0.25, 0.75)
+    c8 = Color8Bit(10, 20, 30)
+    assert LogValue(c).value == c.hex_string()
+    assert LogValue(c8).value == c8.hex_string()
+    assert LogValue([c, c8]).log_type == LogValue.LoggableType.STRING_ARRAY
+    assert LogValue([c, c8]).value == [c.hex_string(), c8.hex_string()]

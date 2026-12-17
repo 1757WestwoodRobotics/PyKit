@@ -1,6 +1,8 @@
 from enum import Enum
 from typing import Any, Optional
 
+from wpiutil import Color, Color8Bit
+
 _WPILOG_TYPES = (
     "raw",
     "boolean",
@@ -50,6 +52,9 @@ class LogValue:
         val_type = type(value)
         if val_type in _TYPE_MAP:
             self.log_type = _TYPE_MAP[val_type]
+        elif val_type in (Color, Color8Bit):
+            self.value = value.hex_string()
+            self.log_type = LogValue.LoggableType.STRING
         elif val_type is list:
             if not value:
                 self.log_type = LogValue.LoggableType.INTEGER_ARRAY
@@ -64,6 +69,9 @@ class LogValue:
                 elif all(isinstance(x, float) for x in value):
                     self.log_type = LogValue.LoggableType.DOUBLE_ARRAY
                 elif all(isinstance(x, str) for x in value):
+                    self.log_type = LogValue.LoggableType.STRING_ARRAY
+                elif all(isinstance(x, (Color, Color8Bit)) for x in value):
+                    self.value = [x.hex_string() for x in value]
                     self.log_type = LogValue.LoggableType.STRING_ARRAY
                 else:
                     raise TypeError("Unsupported list type for LogValue")
