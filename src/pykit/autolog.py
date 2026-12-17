@@ -1,12 +1,13 @@
-import typing
-import inspect
-import gc
 import dataclasses
 import enum
+import gc
+import inspect
+from types import NoneType, UnionType
+import typing
 
 from wpiutil import wpistruct
 
-from pykit.logtable import LogTable
+from pykit.logtable import LogTable, is_wpistruct_array
 from pykit.logvalue import LogValue
 
 
@@ -15,31 +16,31 @@ class _HasAutoLogInfo(typing.Protocol):
 
 
 class AutoLogInputManager:
-    """A manager class for handling automatic input loading of dataclass fields."""
+    """Manages registered dataclass instances for automatic input logging."""
 
     logged_classes: typing.List[typing.Any] = []
 
     @classmethod
-    def register_class(cls, class_to_register: typing.Any):
-        """
-        Registers a class for automatic input loading.
-
-        :param class_to_register: The class type to register.
-        """
+    def register_class(cls, class_to_register: typing.Any) -> None:
+        """Registers an autologged input instance."""
         cls.logged_classes.append(class_to_register)
 
     @classmethod
-    def getInputs(cls) -> typing.List[typing.Any]:
-        """
-        Returns the list of registered classes for input loading.
-
-        :return: A list of registered classes.
-        """
+    def get_inputs(cls) -> typing.List[typing.Any]:
+        """Returns registered autologged input instances."""
         return cls.logged_classes
 
 
 class MemberSpec:
-    __slots__ = ("name", "is_method", "log_type", "key", "custom_type", "unit", "unbound_callable")
+    __slots__ = (
+        "name",
+        "is_method",
+        "log_type",
+        "key",
+        "custom_type",
+        "unit",
+        "unbound_callable",
+    )
 
     def __init__(
         self,
@@ -61,13 +62,12 @@ class MemberSpec:
 
 
 class AutoLogOutputManager:
-    """A manager class for handling automatic logging of output members (fields/methods)."""
+    """Manages automatic logging of `@autolog_output` members on registered objects."""
 
-    logged_members: typing.Dict[
-        typing.Type, typing.List[MemberSpec]
-    ] = {}
+    logged_members: typing.Dict[typing.Type, typing.List[MemberSpec]] = {}
 
     root_cache: typing.List[typing.Any] = []
+    _root_scanned: bool = False
     registered_instances: typing.List[typing.Any] = []
 
     @classmethod
@@ -77,14 +77,12 @@ class AutoLogOutputManager:
             cls.registered_instances.append(instance)
 
     @classmethod
-    def publish_all(cls, table: LogTable, root_instance=None):
-        """
-        Publishes all registered members of all registered class instances.
-        """
+    def publish_all(cls, table: LogTable, root_instance=None) -> None:
+        """Publishes all registered members of tracked instances."""
         if root_instance is None:
             if cls.registered_instances:
                 root_instance = cls.registered_instances
-            elif cls.root_cache:
+            elif cls._root_scanned:
                 root_instance = cls.root_cache
             else:
                 root_instance = []
@@ -93,10 +91,13 @@ class AutoLogOutputManager:
                         if instance.__class__ == clS:
                             root_instance.append(instance)
                 cls.root_cache = root_instance
+                cls._root_scanned = True
 
         for instance in root_instance:
             cls.publish(instance, table)
-            if getattr(instance, "_do_autolog", False) and hasattr(instance, "__dict__"):
+            if getattr(instance, "_do_autolog", False) and hasattr(
+                instance, "__dict__"
+            ):
                 for val in instance.__dict__.values():
                     if val is not instance and getattr(val, "_do_autolog", False):
                         cls.publish(val, table)
@@ -111,10 +112,11 @@ class AutoLogOutputManager:
         key: str = "",
         custom_type: str = "",
         unit: typing.Optional[str] = None,
-    ):
+    ) -> None:
         if class_type not in cls.logged_members:
             cls.logged_members[class_type] = []
             cls.root_cache.clear()
+            cls._root_scanned = False
 
         unbound = getattr(class_type, member_name, None) if is_method else None
         member_spec = MemberSpec(
@@ -129,10 +131,8 @@ class AutoLogOutputManager:
         cls.logged_members[class_type].append(member_spec)
 
     @classmethod
-    def publish(cls, instance: typing.Any, table: LogTable):
-        """
-        Publishes the values of all registered members of an instance to a LogTable.
-        """
+    def publish(cls, instance: typing.Any, table: LogTable) -> None:
+        """Publishes all registered members of `instance` into `table`."""
         class_type = type(instance)
         members = cls.logged_members.get(class_type)
         if members is None:
@@ -153,20 +153,21 @@ class AutoLogOutputManager:
 
             full_key = prefix + member_spec.key.lstrip("/")
 
-            if hasattr(value, "WPIStruct") or (
-                hasattr(value, "__iter__")
-                and len(value) > 0
-                and hasattr(value[0], "WPIStruct")
-            ):
-                table.put(full_key, value)
+            if hasattr(value, "WPIStruct") or is_wpistruct_array(value):
+                table.put(full_key, value, unit=member_spec.unit)
             else:
                 if member_spec.log_type is not None:
-                    log_value = LogValue.withType(
-                        member_spec.log_type, value, member_spec.custom_type, member_spec.unit
+                    log_value = LogValue.with_type(
+                        member_spec.log_type,
+                        value,
+                        member_spec.custom_type,
+                        member_spec.unit,
                     )
                 else:
-                    log_value = LogValue(value, member_spec.custom_type, member_spec.unit)
-                table.putValue(full_key, log_value)
+                    log_value = LogValue(
+                        value, member_spec.custom_type, member_spec.unit
+                    )
+                table.put_value(full_key, log_value)
 
 
 def autolog_output(
@@ -175,36 +176,23 @@ def autolog_output(
     custom_type: str = "",
     unit: typing.Optional[str] = None,
 ):
-    """
-    Method decorator that marks a getter method or field to be automatically logged every cycle.
-    """
+    """Decorator marking a getter method or field for automatic output logging."""
 
     def decorator(member: typing.Any):
-        if inspect.isfunction(member):
-            typing.cast(_HasAutoLogInfo, member)._autolog_output_info = {
-                "is_method": True,
-                "log_type": log_type,
-                "custom_type": custom_type,
-                "key": key,
-                "unit": unit,
-            }
-        else:
-            typing.cast(_HasAutoLogInfo, member)._autolog_output_info = {
-                "is_method": False,
-                "log_type": log_type,
-                "custom_type": custom_type,
-                "key": key,
-                "unit": unit,
-            }
+        typing.cast(_HasAutoLogInfo, member)._autolog_output_info = {
+            "is_method": inspect.isfunction(member),
+            "log_type": log_type,
+            "custom_type": custom_type,
+            "key": key,
+            "unit": unit,
+        }
         return member
 
     return decorator
 
 
 def autologgable_output(cls):
-    """
-    Class decorator that registers a class (e.g. Subsystem) for automatic output logging.
-    """
+    """Class decorator registering a class for automatic output logging."""
     for name in dir(cls):
         member = getattr(cls, name)
         info = getattr(member, "_autolog_output_info", None)
@@ -218,40 +206,52 @@ def autologgable_output(cls):
                 ),
                 typing.cast(str, info.get("key", name)),
                 typing.cast(str, info.get("custom_type", "")),
-                typing.cast(str, info.get("unit", "")),
+                typing.cast(typing.Optional[str], info.get("unit")),
             )
 
     setattr(cls, "_do_autolog", True)
 
     orig_init = getattr(cls, "__init__", None)
     if orig_init is not None:
+
         def __init__(self, *args, **kwargs):
             orig_init(self, *args, **kwargs)
             AutoLogOutputManager.register_instance(self)
+
         setattr(cls, "__init__", __init__)
 
     return cls
 
 
 def autolog(cls=None, /):
-    """
-    Class decorator that automatically generates `toLog` and `fromLog` methods for a dataclass.
-    """
+    """Class decorator generating `to_log` and `from_log` methods for a dataclass."""
 
     def wrap(clS):
         resolved_hints = typing.get_type_hints(clS)
         fields = dataclasses.fields(clS)
-        field_specs = [(field.name, "/" + field.name) for field in fields]
+        field_specs: list[tuple[str, str, typing.Any, typing.Any, typing.Any]] = []
+        for field in fields:
+            field_type = resolved_hints[field.name]
+            origin = typing.get_origin(field_type)
+            if origin in (typing.Union, UnionType):
+                args = [a for a in typing.get_args(field_type) if a is not NoneType]
+                if args:
+                    field_type = args[0]
+                    origin = typing.get_origin(field_type)
+            elem_type = None
+            if origin is list or origin is tuple:
+                args = typing.get_args(field_type)
+                elem_type = args[0] if args else float
+            field_specs.append(
+                (field.name, "/" + field.name, field_type, origin, elem_type)
+            )
 
-        def toLog(self, table: LogTable, prefix: str):
-            """
-            Recursively logs the fields of the dataclass to a LogTable.
-            """
-            for name, key_suffix in field_specs:
+        def to_log(self, table: LogTable, prefix: str) -> None:
+            for name, key_suffix, _, _, _ in field_specs:
                 value = getattr(self, name)
                 field_prefix = prefix + key_suffix
-                if hasattr(value, "toLog"):
-                    value.toLog(table, field_prefix)
+                if hasattr(value, "to_log"):
+                    value.to_log(table, field_prefix)
                 elif isinstance(value, enum.Enum):
                     table.put(field_prefix, value.name)
                 elif isinstance(value, tuple):
@@ -259,74 +259,80 @@ def autolog(cls=None, /):
                 else:
                     table.put(field_prefix, value)
 
-        def fromLog(self, table: LogTable, prefix: str):
-            """
-            Recursively reads fields from a LogTable into the dataclass.
-            """
-            for name, key_suffix in field_specs:
+        def from_log(self, table: LogTable, prefix: str) -> None:
+            for name, key_suffix, field_type, origin, elem_type in field_specs:
                 field_prefix = prefix + key_suffix
-
                 value = getattr(self, name)
-                if hasattr(value, "fromLog"):
-                    value.fromLog(table, field_prefix)
-                else:
-                    field_type = resolved_hints[name]
-                    new_value: typing.Any = None
+                if hasattr(value, "from_log"):
+                    value.from_log(table, field_prefix)
+                    continue
 
-                    origin = typing.get_origin(field_type)
-
-                    # Handle Optional[T] or Union[T, None]
-                    if origin is typing.Union:
-                        args = [a for a in typing.get_args(field_type) if a is not type(None)]
-                        if args:
-                            field_type = args[0]
-                            origin = typing.get_origin(field_type)
-
-                    if origin is list or origin is tuple:
-                        args = typing.get_args(field_type)
-                        list_type = args[0] if args else float
-                        if list_type is bool:
-                            raw_list = table.getBooleanArray(field_prefix, list(value) if value is not None else [])
-                        elif list_type is int:
-                            raw_list = table.getIntegerArray(field_prefix, list(value) if value is not None else [])
-                        elif list_type is float:
-                            raw_list = table.getDoubleArray(field_prefix, list(value) if value is not None else [])
-                        elif list_type is str:
-                            raw_list = table.getStringArray(field_prefix, list(value) if value is not None else [])
-                        elif hasattr(list_type, "WPIStruct"):
-                            raw_list = wpistruct.unpackArray(
-                                list_type, table.getRaw(field_prefix, b"")
-                            )
-                        else:
-                            raw_list = table.get(field_prefix, value)
-                        new_value = tuple(raw_list) if origin is tuple else raw_list
-                    elif inspect.isclass(field_type) and issubclass(field_type, enum.Enum):
-                        enum_str = table.getString(field_prefix, "")
-                        if enum_str in field_type.__members__:
-                            new_value = field_type[enum_str]
+                new_value: typing.Any = None
+                if origin is list or origin is tuple:
+                    raw_list: typing.Any
+                    if elem_type is bool:
+                        raw_list = table.get_boolean_array(
+                            field_prefix, list(value) if value is not None else []
+                        )
+                    elif elem_type is int:
+                        raw_list = table.get_integer_array(
+                            field_prefix, list(value) if value is not None else []
+                        )
+                    elif elem_type is float:
+                        raw_list = table.get_double_array(
+                            field_prefix, list(value) if value is not None else []
+                        )
+                    elif elem_type is str:
+                        raw_list = table.get_string_array(
+                            field_prefix, list(value) if value is not None else []
+                        )
+                    elif hasattr(elem_type, "WPIStruct"):
+                        raw_bytes = table.get_raw(field_prefix, b"")
+                        raw_list = (
+                            wpistruct.unpack_array(elem_type, raw_bytes)
+                            if raw_bytes
+                            else []
+                        )
                     else:
-                        if field_type is bool:
-                            new_value = table.getBoolean(field_prefix, value if value is not None else False)
-                        elif field_type is int:
-                            new_value = table.getInteger(field_prefix, value if value is not None else 0)
-                        elif field_type is float:
-                            new_value = table.getDouble(field_prefix, value if value is not None else 0.0)
-                        elif field_type is str:
-                            new_value = table.getString(field_prefix, value if value is not None else "")
-                        elif hasattr(field_type, "WPIStruct"):
-                            new_value = wpistruct.unpack(
-                                field_type, table.getRaw(field_prefix, b"")
-                            )
+                        raw_list = table.get(field_prefix, value)
+                    new_value = tuple(raw_list) if origin is tuple else raw_list
+                elif inspect.isclass(field_type) and issubclass(field_type, enum.Enum):
+                    enum_str = table.get_string(field_prefix, "")
+                    if enum_str in field_type.__members__:
+                        new_value = field_type[enum_str]
+                elif field_type is bool:
+                    new_value = table.get_boolean(
+                        field_prefix, value if value is not None else False
+                    )
+                elif field_type is int:
+                    new_value = table.get_integer(
+                        field_prefix, value if value is not None else 0
+                    )
+                elif field_type is float:
+                    new_value = table.get_double(
+                        field_prefix, value if value is not None else 0.0
+                    )
+                elif field_type is str:
+                    new_value = table.get_string(
+                        field_prefix, value if value is not None else ""
+                    )
+                elif hasattr(field_type, "WPIStruct"):
+                    raw_bytes = table.get_raw(field_prefix, b"")
+                    if raw_bytes:
+                        new_value = wpistruct.unpack(field_type, raw_bytes)
 
-                    if new_value is not None:
-                        setattr(self, name, new_value)
+                if new_value is not None:
+                    setattr(self, name, new_value)
 
-        def registerAutologged(self) -> None:
+        orig_init = clS.__init__
+
+        def __init__(self, *args, **kwargs) -> None:
+            orig_init(self, *args, **kwargs)
             AutoLogInputManager.register_class(self)
 
-        setattr(clS, "toLog", toLog)
-        setattr(clS, "fromLog", fromLog)
-        setattr(clS, f"_{clS.__class__.__name__}__post_init__", registerAutologged)
+        setattr(clS, "to_log", to_log)
+        setattr(clS, "from_log", from_log)
+        setattr(clS, "__init__", __init__)
 
         return clS
 
@@ -334,5 +340,3 @@ def autolog(cls=None, /):
         return wrap
 
     return wrap(cls)
-
-
