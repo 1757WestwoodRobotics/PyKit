@@ -1,6 +1,6 @@
-from typing import Iterator, TypeVar
+from typing import Iterator, Optional, TypeVar
 
-from wpiutil.log import DataLogReader, DataLogRecord
+from wpilog import DataLogReader, DataLogRecord
 
 from pykit.logreplaysource import LogReplaySource
 from pykit.logtable import LogTable
@@ -10,196 +10,152 @@ from pykit.wpilog import wpilogconstants
 T = TypeVar("T")
 
 
-def safeNext(val: Iterator[T]) -> None | T:
-    """
-    Safely gets the next item from an iterator, returning None if the iterator is exhausted.
-
-    :param val: The iterator.
-    :return: The next item or None.
-    """
+def _safe_next(val: Iterator[T]) -> Optional[T]:
     try:
         return next(val)
     except StopIteration:
         return None
 
 
+def _parse_unit(metadata: str) -> Optional[str]:
+    marker = '"unit":"'
+    idx = metadata.find(marker)
+    if idx == -1:
+        return None
+    start_idx = idx + len(marker)
+    end_idx = metadata.find('"', start_idx)
+    if end_idx != -1:
+        return metadata[start_idx:end_idx]
+    return None
+
+
 class WPILOGReader(LogReplaySource):
-    """
-    Log replay source that reads binary `.wpilog` files and feeds recorded entries into PyKit.
+    """Reads `.wpilog` files recorded with nanosecond timestamps for replay."""
 
-    Used in replay mode to play back sensor inputs and driver station states frame-by-frame.
-
-    Example:
-        >>> log_path = os.path.abspath("pyLogs/pykit_2026.wpilog")
-        >>> Logger.setReplaySource(WPILOGReader(log_path))
-    """
-
-    timestamp: int | None
+    timestamp: Optional[int]
 
     def __init__(self, filename: str) -> None:
-        """
-        Initializes the `WPILOGReader`.
-
-        :param filename: Absolute or relative path to the source `.wpilog` file to replay.
-
-        Example:
-            >>> reader = WPILOGReader("pyLogs/match_log.wpilog")
-        """
         self.filename = filename
-        # Predeclare records to satisfy typing before start() initializes it
+        self.is_valid = False
         self.records: Iterator[DataLogRecord] = iter(())
+        self.entry_ids: dict[int, str] = {}
+        self.entry_types: dict[int, LogValue.LoggableType] = {}
+        self.entry_custom_types: dict[int, str] = {}
+        self.entry_units: dict[int, str] = {}
+        self.timestamp = None
 
     def start(self) -> None:
-        """
-        Opens and validates the input `.wpilog` file. Automatically called by `Logger.start()`.
-        """
+        """Opens and validates the `.wpilog` file."""
         self.reader = DataLogReader(self.filename)
-        self.isValid = (
-            self.reader.isValid()
-            and self.reader.getExtraHeader() == wpilogconstants.extraHeader
+        self.is_valid = (
+            self.reader.is_valid()
+            and self.reader.get_extra_header() == wpilogconstants.extra_header
         )
-        self.records = iter(())
+        self.records = iter(self.reader) if self.is_valid else iter(())
+        self.entry_ids = {}
+        self.entry_types = {}
+        self.entry_custom_types = {}
+        self.entry_units = {}
+        self.timestamp = None
 
-        if self.isValid:
-            # Create a new iterator for the initial entry scan
-            self.records = iter(self.reader)
-            self.entryIds: dict[int, str] = {}
-            self.entryTypes: dict[int, LogValue.LoggableType] = {}
-            self.timestamp = None
-            self.entryCustomTypes: dict[int, str] = {}
-
-        else:
+        if not self.is_valid:
             print(
-                "[WPILogReader] invalid data log!\n"
-                + "WPILogReader MUST use a WPILog generated with a WPILOGWriter"
+                "[WPILOGReader] invalid data log!\n"
+                "WPILOGReader MUST use a WPILOG generated with a WPILOGWriter"
             )
 
-    def updateTable(self, table: LogTable) -> bool:
-        """
-        Reads the next timestamp frame from the `.wpilog` file and populates the given `LogTable`.
-
-        :param table: Target `LogTable` to populate with replayed entries.
-        :return: True if the table was populated with data for the frame, False if EOF is reached.
-        """
-
-        if not self.isValid:
+    def update_table(self, table: LogTable) -> bool:
+        """Populates `table` with the next timestamp frame; returns False at EOF."""
+        if not self.is_valid:
             return False
 
+        frame_active = False
         if self.timestamp is not None:
-            table.setTimestamp(self.timestamp)
+            table.set_timestamp(self.timestamp)
+            frame_active = True
 
-        keepLogging = False
-        while (record := safeNext(self.records)) is not None:
-            if record.isControl():
-                if record.isStart():
-                    startData = record.getStartData()
-                    self.entryIds[startData.entry] = startData.name
-                    typeStr = startData.type
-                    self.entryTypes[startData.entry] = (
-                        LogValue.LoggableType.fromWPILOGType(typeStr)
-                    )
-                    if typeStr.startswith("struct:") or typeStr == "structschema":
-                        self.entryCustomTypes[startData.entry] = typeStr
+        while (record := _safe_next(self.records)) is not None:
+            if record.is_control():
+                if record.is_start():
+                    start_data = record.get_start_data()
+                    entry_id = start_data.entry
+                    type_str = start_data.type
+                    self.entry_ids[entry_id] = start_data.name
+                    log_type = LogValue.LoggableType.from_wpilog_type(type_str)
+                    self.entry_types[entry_id] = log_type
+                    if (
+                        log_type == LogValue.LoggableType.RAW and type_str != "raw"
+                    ) or type_str == "json":
+                        self.entry_custom_types[entry_id] = type_str
+
+                    unit = _parse_unit(start_data.metadata)
+                    if unit is not None:
+                        self.entry_units[entry_id] = unit
+
+                    if start_data.name == self.timestamp_key and unit != "nanoseconds":
+                        raise RuntimeError(
+                            "[WPILOGReader] Replay log uses an incompatible timestamp unit; expected nanoseconds."
+                        )
+                elif record.is_set_metadata():
+                    meta_data = record.get_set_metadata_data()
+                    unit = _parse_unit(meta_data.metadata)
+                    if unit is not None:
+                        self.entry_units[meta_data.entry] = unit
+                    else:
+                        self.entry_units.pop(meta_data.entry, None)
             else:
-                entry = self.entryIds.get(record.getEntry())
-                if entry is not None:
-                    if entry == self.timestampKey:
-                        firsttimestamp = self.timestamp is None
-                        self.timestamp = record.getInteger()
-                        if firsttimestamp:
-                            assert self.timestamp is not None
-                            table.setTimestamp(self.timestamp)
-                        else:
-                            keepLogging = True  # we still have a timestamp, just need to wait until next iter
-                            break
-                    elif (
-                        self.timestamp is not None
-                        and record.getTimestamp() == self.timestamp
-                    ):
-                        entry = entry[1:]
-                        if entry.startswith("ReplayOutputs"):
-                            continue
-                        customType = self.entryCustomTypes.get(record.getEntry())
-                        entryType = self.entryTypes.get(record.getEntry())
-                        if customType is None:
-                            customType = ""
-                        match entryType:
-                            case LogValue.LoggableType.Raw:
-                                table.putValue(
-                                    entry,
-                                    LogValue.withType(
-                                        entryType, record.getRaw(), customType
-                                    ),
-                                )
-                            case LogValue.LoggableType.Boolean:
-                                table.putValue(
-                                    entry,
-                                    LogValue.withType(
-                                        entryType, record.getBoolean(), customType
-                                    ),
-                                )
-                            case LogValue.LoggableType.Integer:
-                                table.putValue(
-                                    entry,
-                                    LogValue.withType(
-                                        entryType, record.getInteger(), customType
-                                    ),
-                                )
-                            case LogValue.LoggableType.Float:
-                                table.putValue(
-                                    entry,
-                                    LogValue.withType(
-                                        entryType, record.getFloat(), customType
-                                    ),
-                                )
-                            case LogValue.LoggableType.Double:
-                                table.putValue(
-                                    entry,
-                                    LogValue.withType(
-                                        entryType, record.getDouble(), customType
-                                    ),
-                                )
-                            case LogValue.LoggableType.String:
-                                table.putValue(
-                                    entry,
-                                    LogValue.withType(
-                                        entryType, record.getString(), customType
-                                    ),
-                                )
-                            case LogValue.LoggableType.BooleanArray:
-                                table.putValue(
-                                    entry,
-                                    LogValue.withType(
-                                        entryType, record.getBooleanArray(), customType
-                                    ),
-                                )
-                            case LogValue.LoggableType.IntegerArray:
-                                table.putValue(
-                                    entry,
-                                    LogValue.withType(
-                                        entryType, record.getIntegerArray(), customType
-                                    ),
-                                )
-                            case LogValue.LoggableType.FloatArray:
-                                table.putValue(
-                                    entry,
-                                    LogValue.withType(
-                                        entryType, record.getFloatArray(), customType
-                                    ),
-                                )
-                            case LogValue.LoggableType.DoubleArray:
-                                table.putValue(
-                                    entry,
-                                    LogValue.withType(
-                                        entryType, record.getDoubleArray(), customType
-                                    ),
-                                )
-                            case LogValue.LoggableType.StringArray:
-                                table.putValue(
-                                    entry,
-                                    LogValue.withType(
-                                        entryType, record.getStringArray(), customType
-                                    ),
-                                )
+                rec_entry = record.get_entry()
+                entry = self.entry_ids.get(rec_entry)
+                if entry is None:
+                    continue
 
-        return keepLogging
+                if entry == self.timestamp_key:
+                    first_timestamp = self.timestamp is None
+                    self.timestamp = record.get_integer()
+                    if first_timestamp:
+                        table.set_timestamp(self.timestamp)
+                        frame_active = True
+                    else:
+                        return True
+                elif (
+                    self.timestamp is not None
+                    and record.get_timestamp() == self.timestamp
+                ):
+                    entry = entry[1:]
+                    if entry.startswith("ReplayOutputs"):
+                        continue
+                    custom_type = self.entry_custom_types.get(rec_entry, "")
+                    entry_type = self.entry_types.get(rec_entry)
+                    unit = self.entry_units.get(rec_entry)
+                    val: object
+                    match entry_type:
+                        case LogValue.LoggableType.RAW:
+                            val = record.get_raw()
+                        case LogValue.LoggableType.BOOLEAN:
+                            val = record.get_boolean()
+                        case LogValue.LoggableType.INTEGER:
+                            val = record.get_integer()
+                        case LogValue.LoggableType.FLOAT:
+                            val = record.get_float()
+                        case LogValue.LoggableType.DOUBLE:
+                            val = record.get_double()
+                        case LogValue.LoggableType.STRING:
+                            val = record.get_string()
+                        case LogValue.LoggableType.BOOLEAN_ARRAY:
+                            val = record.get_boolean_array()
+                        case LogValue.LoggableType.INTEGER_ARRAY:
+                            val = record.get_integer_array()
+                        case LogValue.LoggableType.FLOAT_ARRAY:
+                            val = record.get_float_array()
+                        case LogValue.LoggableType.DOUBLE_ARRAY:
+                            val = record.get_double_array()
+                        case LogValue.LoggableType.STRING_ARRAY:
+                            val = record.get_string_array()
+                        case _:
+                            continue
+                    table.put_value(
+                        entry, LogValue.with_type(entry_type, val, custom_type, unit)
+                    )
+
+        self.timestamp = None
+        return frame_active
