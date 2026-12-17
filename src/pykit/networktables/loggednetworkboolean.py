@@ -1,30 +1,15 @@
 from ntcore import BooleanEntry, NetworkTableInstance
+
 from pykit.networktables.loggednetworkvalue import LoggedNetworkValue
 
 
 class LoggedNetworkBoolean(LoggedNetworkValue[bool, BooleanEntry]):
-    """
-    Loggable NetworkTables boolean entry with automated log recording and replay support.
+    """Loggable NetworkTables boolean entry."""
 
-    Example:
-        >>> tuning_mode = LoggedNetworkBoolean("/SmartDashboard/TuningMode", defaultValue=False)
-        >>> is_tuning = tuning_mode.value
-    """
-
-    def __init__(self, key: str, defaultValue: bool = False) -> None:
-        """
-        Initializes a `LoggedNetworkBoolean`.
-
-        :param key: NetworkTables topic key string.
-        :param defaultValue: Default fallback boolean value.
-
-        Example:
-            >>> flag = LoggedNetworkBoolean("/SmartDashboard/EnableVision", True)
-        """
+    def __init__(self, key: str, default_value: bool = False) -> None:
         self._entry = (
-            NetworkTableInstance.getDefault()
-            .getBooleanTopic(key)
-            .getEntry(defaultValue)
+            NetworkTableInstance.get_default()
+            .get_boolean_topic(key)
+            .get_entry(default_value)
         )
-        super().__init__(key, defaultValue)
-
+        super().__init__(key, default_value)
