@@ -5,10 +5,10 @@ description = "An FRC Robot"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "wpilib>=2027.0.0a8",
+    "wpilib>=2027.0.0a8.post1",
     "robotpy-pykit>=1.0.5",
     # "robotpy-pykit-watch>=2027.0.0a1",
-    "robotpy-halsim-gui>=2027.0.0a8",
+    "robotpy-halsim-gui>=2027.0.0a8.post1",
     "robotpy-cli>=2027.0.1b2",
     "black>=25.9.8",
     "pylint>=4.0.2",
@@ -25,7 +25,7 @@ prerelease = "allow"
 [tool.robotpy]
 
 # Version of robotpy this project depends on
-robotpy_version = "2027.0.0a8"
+robotpy_version = "2027.0.0a8.post1"
 robotpy_extras = [
   "sim",
   "commands2",

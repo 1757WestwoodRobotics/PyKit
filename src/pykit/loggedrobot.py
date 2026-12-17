@@ -3,9 +3,9 @@ from typing import Any
 
 import hal
 from wpilib import (
-    DriverStationBackend,
     IterativeRobotBase,
     RobotController,
+    RobotState,
     Watchdog,
 )
 import wpiutil.sync
@@ -68,12 +68,12 @@ class _LoggedLoopMixin:
         try:
             init_start = RobotController.get_monotonic_time()
             if robot.is_simulation():
-                robot.simulation_init()
+                robot.simulation_start()
             init_end = RobotController.get_monotonic_time()
 
             Logger.periodic_after_user(init_end - init_start, 0)
             print("********** Robot program startup complete **********")
-            DriverStationBackend.observe_user_program_starting()
+            RobotState.observe_user_program_starting()
 
             while self._notifier:
                 if self.use_timing:
