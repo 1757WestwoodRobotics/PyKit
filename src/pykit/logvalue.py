@@ -32,6 +32,13 @@ _NT4_TYPES = (
 )
 
 
+def _is_enum_value(value: Any) -> bool:
+    return isinstance(value, Enum) or (
+        hasattr(type(value), "__members__")
+        and isinstance(getattr(value, "name", None), str)
+    )
+
+
 class LogValue:
     """Encapsulates a logged telemetry entry, type metadata, and optional unit."""
 
@@ -52,26 +59,44 @@ class LogValue:
         val_type = type(value)
         if val_type in _TYPE_MAP:
             self.log_type = _TYPE_MAP[val_type]
+        elif val_type in (bytearray, memoryview):
+            self.value = bytes(value)
+            self.log_type = LogValue.LoggableType.RAW
+        elif _is_enum_value(value):
+            self.value = value.name
+            self.log_type = LogValue.LoggableType.STRING
         elif val_type in (Color, Color8Bit):
             self.value = value.hex_string()
             self.log_type = LogValue.LoggableType.STRING
-        elif val_type is list:
-            if not value:
+        elif val_type is list or val_type is tuple:
+            seq = list(value) if val_type is tuple else value
+            self.value = seq
+            if not seq:
                 self.log_type = LogValue.LoggableType.INTEGER_ARRAY
             else:
-                first_elem_type = type(value[0])
-                if first_elem_type in _LIST_TYPE_MAP:
+                first_elem_type = type(seq[0])
+                if first_elem_type in _LIST_TYPE_MAP and all(
+                    isinstance(x, first_elem_type)
+                    and not (first_elem_type is int and isinstance(x, bool))
+                    for x in seq
+                ):
                     self.log_type = _LIST_TYPE_MAP[first_elem_type]
-                elif all(isinstance(x, bool) for x in value):
+                elif all(isinstance(x, bool) for x in seq):
                     self.log_type = LogValue.LoggableType.BOOLEAN_ARRAY
-                elif all(isinstance(x, int) for x in value):
+                elif all(isinstance(x, int) and not isinstance(x, bool) for x in seq):
                     self.log_type = LogValue.LoggableType.INTEGER_ARRAY
-                elif all(isinstance(x, float) for x in value):
+                elif all(
+                    isinstance(x, (int, float)) and not isinstance(x, bool) for x in seq
+                ):
+                    self.value = [float(x) for x in seq]
                     self.log_type = LogValue.LoggableType.DOUBLE_ARRAY
-                elif all(isinstance(x, str) for x in value):
+                elif all(isinstance(x, str) for x in seq):
                     self.log_type = LogValue.LoggableType.STRING_ARRAY
-                elif all(isinstance(x, (Color, Color8Bit)) for x in value):
-                    self.value = [x.hex_string() for x in value]
+                elif all(_is_enum_value(x) for x in seq):
+                    self.value = [x.name for x in seq]
+                    self.log_type = LogValue.LoggableType.STRING_ARRAY
+                elif all(isinstance(x, (Color, Color8Bit)) for x in seq):
+                    self.value = [x.hex_string() for x in seq]
                     self.log_type = LogValue.LoggableType.STRING_ARRAY
                 else:
                     raise TypeError("Unsupported list type for LogValue")

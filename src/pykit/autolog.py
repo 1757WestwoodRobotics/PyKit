@@ -5,9 +5,9 @@ import inspect
 from types import NoneType, UnionType
 import typing
 
-from wpiutil import Color, Color8Bit, wpistruct
+from wpiutil import Color, Color8Bit
 
-from pykit.logtable import LogTable, is_wpistruct_array
+from pykit.logtable import LogTable
 from pykit.logvalue import LogValue
 
 
@@ -149,21 +149,22 @@ class AutoLogOutputManager:
 
             key = member_spec.key.lstrip("/")
 
-            if hasattr(value, "WPIStruct") or is_wpistruct_array(value):
-                table.put(key, value, unit=member_spec.unit)
-            else:
-                if member_spec.log_type is not None:
+            if member_spec.log_type is not None:
+                if value is not None:
                     log_value = LogValue.with_type(
                         member_spec.log_type,
                         value,
                         member_spec.custom_type,
                         member_spec.unit,
                     )
-                else:
-                    log_value = LogValue(
-                        value, member_spec.custom_type, member_spec.unit
-                    )
-                table.put_value(key, log_value)
+                    table.put_value(key, log_value)
+            else:
+                table.put(
+                    key,
+                    value,
+                    type_str=member_spec.custom_type,
+                    unit=member_spec.unit,
+                )
 
 
 def autolog_output(
@@ -248,10 +249,6 @@ def autolog(cls=None, /):
                 field_prefix = prefix + key_suffix
                 if hasattr(value, "to_log"):
                     value.to_log(table, field_prefix)
-                elif isinstance(value, enum.Enum):
-                    table.put(field_prefix, value.name)
-                elif isinstance(value, tuple):
-                    table.put(field_prefix, list(value))
                 else:
                     table.put(field_prefix, value)
 
@@ -264,38 +261,32 @@ def autolog(cls=None, /):
                     continue
 
                 new_value: typing.Any = None
-                if origin is list or origin is tuple:
-                    raw_list: typing.Any
-                    if elem_type is bool:
-                        raw_list = table.get_boolean_array(
-                            field_prefix, list(value) if value is not None else []
-                        )
-                    elif elem_type is int:
-                        raw_list = table.get_integer_array(
-                            field_prefix, list(value) if value is not None else []
-                        )
-                    elif elem_type is float:
-                        raw_list = table.get_double_array(
-                            field_prefix, list(value) if value is not None else []
-                        )
-                    elif elem_type is str:
-                        raw_list = table.get_string_array(
-                            field_prefix, list(value) if value is not None else []
-                        )
-                    elif hasattr(elem_type, "WPIStruct"):
-                        raw_bytes = table.get_raw(field_prefix, b"")
-                        raw_list = (
-                            wpistruct.unpack_array(elem_type, raw_bytes)
-                            if raw_bytes
-                            else []
-                        )
-                    else:
-                        raw_list = table.get(field_prefix, value)
+                if origin in (list, tuple):
+                    raw_list = table.get_typed_list(
+                        field_prefix,
+                        elem_type,
+                        list(value) if value is not None else [],
+                    )
                     new_value = tuple(raw_list) if origin is tuple else raw_list
-                elif inspect.isclass(field_type) and issubclass(field_type, enum.Enum):
+                elif inspect.isclass(field_type) and (
+                    issubclass(field_type, enum.Enum)
+                    or hasattr(field_type, "__members__")
+                ):
                     enum_str = table.get_string(field_prefix, "")
-                    if enum_str in field_type.__members__:
-                        new_value = field_type[enum_str]
+                    members = field_type.__members__
+                    if enum_str in members:
+                        new_value = members[enum_str]
+                elif field_type is Color:
+                    if f"{table.prefix}{field_prefix}" in table.data:
+                        new_value = table.get_color(field_prefix, value)
+                elif field_type is Color8Bit:
+                    if f"{table.prefix}{field_prefix}" in table.data:
+                        new_value = table.get_color8bit(field_prefix, value)
+                elif field_type is bytes:
+                    if f"{table.prefix}{field_prefix}" in table.data:
+                        new_value = table.get_raw(
+                            field_prefix, value if value is not None else b""
+                        )
                 elif field_type is bool:
                     new_value = table.get_boolean(
                         field_prefix, value if value is not None else False
@@ -308,20 +299,13 @@ def autolog(cls=None, /):
                     new_value = table.get_double(
                         field_prefix, value if value is not None else 0.0
                     )
-                elif field_type is Color:
-                    if f"{table.prefix}{field_prefix}" in table.data:
-                        new_value = table.get_color(field_prefix, value)
-                elif field_type is Color8Bit:
-                    if f"{table.prefix}{field_prefix}" in table.data:
-                        new_value = table.get_color8bit(field_prefix, value)
                 elif field_type is str:
                     new_value = table.get_string(
                         field_prefix, value if value is not None else ""
                     )
                 elif hasattr(field_type, "WPIStruct"):
-                    raw_bytes = table.get_raw(field_prefix, b"")
-                    if raw_bytes:
-                        new_value = wpistruct.unpack(field_type, raw_bytes)
+                    if f"{table.prefix}{field_prefix}" in table.data:
+                        new_value = table.get_struct(field_prefix, field_type, value)
 
                 if new_value is not None:
                     setattr(self, name, new_value)

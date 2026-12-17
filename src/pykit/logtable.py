@@ -1,12 +1,15 @@
 import time
 import traceback
-from typing import Any, Optional, Set, cast
+from typing import Any, Optional, Set, TypeVar, cast
 
 from wpiutil import Color, Color8Bit, wpistruct
 
 from pykit.logvalue import LogValue
 
+_T = TypeVar("_T")
+
 _INSERT_FAILURE_LOG_INTERVAL_SECS = 5.0
+_MAX_RECURSION_DEPTH = 100
 _last_insert_failure_times: dict[str, float] = {}
 
 
@@ -15,7 +18,7 @@ def is_wpistruct_array(value: Any) -> bool:
     return (
         hasattr(value, "__len__")
         and hasattr(value, "__getitem__")
-        and not isinstance(value, (str, bytes, bytearray))
+        and not isinstance(value, (str, bytes, bytearray, memoryview))
         and len(value) > 0
         and hasattr(value[0], "WPIStruct")
     )
@@ -108,7 +111,9 @@ class LogTable:
         type_str: str = "",
         unit: Optional[str] = None,
     ) -> None:
-        """Puts a value into the log table, packing WPILib structs automatically."""
+        """Puts a value, struct, enum, color, or `to_log` input into the table."""
+        if value is None:
+            return
         if hasattr(value, "WPIStruct"):
             self.add_struct_schema(value, set())
             log_value = LogValue.with_type(
@@ -117,17 +122,26 @@ class LogTable:
                 "struct:" + wpistruct.get_type_name(value.__class__),
                 unit,
             )
+            self.put_value(key, log_value)
         elif is_wpistruct_array(value):
-            self.add_struct_schema(value[0], set())
+            seq = list(value) if isinstance(value, tuple) else value
+            self.add_struct_schema(seq[0], set())
             log_value = LogValue.with_type(
                 LogValue.LoggableType.RAW,
-                wpistruct.pack_array(value),
-                "struct:" + wpistruct.get_type_name(value[0].__class__) + "[]",
+                wpistruct.pack_array(seq),
+                "struct:" + wpistruct.get_type_name(seq[0].__class__) + "[]",
                 unit,
             )
+            self.put_value(key, log_value)
+        elif hasattr(value, "to_log"):
+            if self.depth > _MAX_RECURSION_DEPTH:
+                print(
+                    f"[PyKit] Detected recursive table structure when logging {self.prefix}{key}."
+                )
+                return
+            value.to_log(self, key)
         else:
-            log_value = LogValue(value, type_str, unit)
-        self.put_value(key, log_value)
+            self.put_value(key, LogValue(value, type_str, unit))
 
     def put_value(self, key: str, log_value: LogValue) -> None:
         """Puts a pre-constructed `LogValue` into the table."""
@@ -287,6 +301,64 @@ class LogTable:
             except (ValueError, RuntimeError):
                 pass
         return parsed
+
+    def get_struct(self, key: str, struct_type: type[_T], default_value: _T) -> _T:
+        """Gets and unpacks a `WPIStruct` entry from the table."""
+        log_value = self.data.get(self.prefix + key)
+        expected_type = "struct:" + wpistruct.get_type_name(struct_type)
+        if (
+            log_value is not None
+            and log_value.log_type == LogValue.LoggableType.RAW
+            and log_value.custom_type == expected_type
+            and log_value.value
+        ):
+            return cast(_T, wpistruct.unpack(struct_type, log_value.value))
+        return default_value
+
+    def get_struct_array(
+        self, key: str, struct_type: type[_T], default_value: list[_T]
+    ) -> list[_T]:
+        """Gets and unpacks a `WPIStruct` array entry from the table."""
+        log_value = self.data.get(self.prefix + key)
+        expected_type = "struct:" + wpistruct.get_type_name(struct_type) + "[]"
+        if (
+            log_value is not None
+            and log_value.log_type == LogValue.LoggableType.RAW
+            and log_value.custom_type == expected_type
+        ):
+            if not log_value.value:
+                return []
+            return cast(list[_T], wpistruct.unpack_array(struct_type, log_value.value))
+        return default_value
+
+    def get_typed_list(
+        self, key: str, elem_type: type[_T], default_value: list[_T]
+    ) -> list[_T]:
+        """Gets a 1D list of `elem_type` (primitives, `Enum`, `Color`, `Color8Bit`, `WPIStruct`)."""
+        if f"{self.prefix}{key}" not in self.data:
+            return default_value
+
+        result: Any
+        if elem_type is bool:
+            result = self.get_boolean_array(key, [])
+        elif elem_type is int:
+            result = self.get_integer_array(key, [])
+        elif elem_type is float:
+            result = self.get_double_array(key, [])
+        elif elem_type is str:
+            result = self.get_string_array(key, [])
+        elif elem_type in (Color, Color8Bit):
+            result = self._parse_color_list(key, elem_type is Color8Bit)
+        elif hasattr(elem_type, "__members__"):
+            members = getattr(elem_type, "__members__")
+            result = [
+                members[s] for s in self.get_string_array(key, []) if s in members
+            ]
+        elif hasattr(elem_type, "WPIStruct"):
+            result = self.get_struct_array(key, elem_type, [])
+        else:
+            result = self.get(key, default_value)
+        return cast(list[_T], result)
 
     def get_all(self, subtable_only: bool = False) -> dict[str, LogValue]:
         """Returns all entries in the table, optionally filtered by `self.prefix`."""

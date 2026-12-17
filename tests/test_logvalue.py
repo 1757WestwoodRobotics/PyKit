@@ -1,6 +1,14 @@
+from enum import Enum
+
+import pytest
 from wpiutil import Color, Color8Bit
 
 from pykit.logvalue import LogValue
+
+
+class _SampleState(Enum):
+    IDLE = 0
+    ACTIVE = 1
 
 
 def test_logvalue_construction_and_types():
@@ -81,3 +89,28 @@ def test_logvalue_color_types():
     assert LogValue(c8).value == c8.hex_string()
     assert LogValue([c, c8]).log_type == LogValue.LoggableType.STRING_ARRAY
     assert LogValue([c, c8]).value == [c.hex_string(), c8.hex_string()]
+
+
+def test_logvalue_extended_types():
+    v_ba = LogValue(bytearray(b"\x01\x02"))
+    assert v_ba.log_type == LogValue.LoggableType.RAW
+    assert v_ba.value == b"\x01\x02"
+
+    v_mv = LogValue(memoryview(b"\x03\x04"))
+    assert v_mv.log_type == LogValue.LoggableType.RAW
+    assert v_mv.value == b"\x03\x04"
+
+    v_enum = LogValue(_SampleState.ACTIVE)
+    assert v_enum.log_type == LogValue.LoggableType.STRING
+    assert v_enum.value == "ACTIVE"
+
+    v_enums = LogValue((_SampleState.IDLE, _SampleState.ACTIVE))
+    assert v_enums.log_type == LogValue.LoggableType.STRING_ARRAY
+    assert v_enums.value == ["IDLE", "ACTIVE"]
+
+    v_mixed = LogValue([1, 2.5])
+    assert v_mixed.log_type == LogValue.LoggableType.DOUBLE_ARRAY
+    assert v_mixed.value == [1.0, 2.5]
+
+    with pytest.raises(TypeError):
+        LogValue([True, 1])
