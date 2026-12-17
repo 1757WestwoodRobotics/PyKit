@@ -9,10 +9,7 @@ from pykit.logtable import LogTable
 
 def test_driverstation_save_and_load():
     DriverStationSim.reset_data()
-    observe_starting = getattr(
-        RobotState, "observe_user_program_starting", None
-    ) or getattr(DriverStationBackend, "observe_user_program_starting")
-    observe_starting()
+    DriverStationBackend.observe_user_program_starting()
     DriverStationSim.set_match_number(42)
     DriverStationSim.set_event_name("NE District Championship")
     DriverStationSim.set_game_data("LRL")
@@ -66,10 +63,7 @@ def test_driverstation_save_and_load():
 
 def test_driverstation_touchpads_roundtrip_and_zeroing():
     DriverStationSim.reset_data()
-    observe_starting = getattr(
-        RobotState, "observe_user_program_starting", None
-    ) or getattr(DriverStationBackend, "observe_user_program_starting")
-    observe_starting()
+    DriverStationBackend.observe_user_program_starting()
     hsim.set_joystick_touchpad_counts(0, 1, 2)
     hsim.set_joystick_touchpad_finger(0, 0, 0, True, 0.25, 0.75)
     hsim.set_joystick_touchpad_finger(0, 0, 1, False, 0.0, 0.0)
