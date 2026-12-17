@@ -49,6 +49,11 @@ class ComplexInputs:
     led_color8: Color8Bit = field(default_factory=lambda: Color8Bit(10, 20, 30))
     raw_blob: bytes = b"\x01\x02"
     modes: list[RobotMode] = field(default_factory=lambda: [RobotMode.TELEOP])
+    packets: list[bytes] = field(default_factory=lambda: [b"a", b"bb"])
+    matrix: list[list[float]] = field(default_factory=lambda: [[1.0, 2.0], [3.0]])
+    pose_grid: list[list[Pose2d]] = field(
+        default_factory=lambda: [[Pose2d(1.0, 2.0, Rotation2d(0.0))], []]
+    )
 
 
 @autologgable_output
@@ -89,6 +94,9 @@ def test_autolog_to_from_log_roundtrip():
     original.led_color8 = Color8Bit(64, 128, 192)
     original.raw_blob = b"\xaa\xbb"
     original.modes = [RobotMode.DISABLED, RobotMode.AUTO]
+    original.packets = [b"x", b"yz"]
+    original.matrix = [[4.0], [5.0, 6.0]]
+    original.pose_grid = [[Pose2d(2.0, 3.0, Rotation2d(0.5))], []]
 
     original.to_log(table, "/Inputs")
 
@@ -109,6 +117,9 @@ def test_autolog_to_from_log_roundtrip():
     restored.led_color8 = Color8Bit()
     restored.raw_blob = b""
     restored.modes = []
+    restored.packets = []
+    restored.matrix = []
+    restored.pose_grid = []
 
     restored.from_log(table, "/Inputs")
 
@@ -127,6 +138,9 @@ def test_autolog_to_from_log_roundtrip():
     assert restored.led_color8.hex_string() == original.led_color8.hex_string()
     assert restored.raw_blob == b"\xaa\xbb"
     assert restored.modes == [RobotMode.DISABLED, RobotMode.AUTO]
+    assert restored.packets == [b"x", b"yz"]
+    assert restored.matrix == [[4.0], [5.0, 6.0]]
+    assert restored.pose_grid == original.pose_grid
 
 
 def test_autolog_output_manager():

@@ -226,7 +226,9 @@ def autolog(cls=None, /):
     def wrap(clS):
         resolved_hints = typing.get_type_hints(clS)
         fields = dataclasses.fields(clS)
-        field_specs: list[tuple[str, str, typing.Any, typing.Any, typing.Any]] = []
+        field_specs: list[
+            tuple[str, str, typing.Any, typing.Any, typing.Any, typing.Any, typing.Any]
+        ] = []
         for field in fields:
             field_type = resolved_hints[field.name]
             origin = typing.get_origin(field_type)
@@ -236,15 +238,29 @@ def autolog(cls=None, /):
                     field_type = args[0]
                     origin = typing.get_origin(field_type)
             elem_type = None
-            if origin is list or origin is tuple:
+            nested_origin = None
+            nested_elem = None
+            if origin in (list, tuple):
                 args = typing.get_args(field_type)
                 elem_type = args[0] if args else float
+                nested_origin = typing.get_origin(elem_type)
+                if nested_origin in (list, tuple):
+                    nested_args = typing.get_args(elem_type)
+                    nested_elem = nested_args[0] if nested_args else float
             field_specs.append(
-                (field.name, "/" + field.name, field_type, origin, elem_type)
+                (
+                    field.name,
+                    "/" + field.name,
+                    field_type,
+                    origin,
+                    elem_type,
+                    nested_origin,
+                    nested_elem,
+                )
             )
 
         def to_log(self, table: LogTable, prefix: str) -> None:
-            for name, key_suffix, _, _, _ in field_specs:
+            for name, key_suffix, _, _, _, _, _ in field_specs:
                 value = getattr(self, name)
                 field_prefix = prefix + key_suffix
                 if hasattr(value, "to_log"):
@@ -253,7 +269,15 @@ def autolog(cls=None, /):
                     table.put(field_prefix, value)
 
         def from_log(self, table: LogTable, prefix: str) -> None:
-            for name, key_suffix, field_type, origin, elem_type in field_specs:
+            for (
+                name,
+                key_suffix,
+                field_type,
+                origin,
+                elem_type,
+                nested_origin,
+                nested_elem,
+            ) in field_specs:
                 field_prefix = prefix + key_suffix
                 value = getattr(self, name)
                 if hasattr(value, "from_log"):
@@ -262,12 +286,31 @@ def autolog(cls=None, /):
 
                 new_value: typing.Any = None
                 if origin in (list, tuple):
-                    raw_list = table.get_typed_list(
-                        field_prefix,
-                        elem_type,
-                        list(value) if value is not None else [],
-                    )
-                    new_value = tuple(raw_list) if origin is tuple else raw_list
+                    if nested_origin in (list, tuple):
+                        raw_rows = table.get_2d(
+                            field_prefix,
+                            nested_elem,
+                            list(value) if value is not None else [],
+                        )
+                        if nested_origin is tuple:
+                            raw_rows = [tuple(row) for row in raw_rows]
+                        new_value = tuple(raw_rows) if origin is tuple else raw_rows
+                    elif elem_type is bytes:
+                        raw_bytes_list = table.get_2d(
+                            field_prefix,
+                            bytes,
+                            list(value) if value is not None else [],
+                        )
+                        new_value = (
+                            tuple(raw_bytes_list) if origin is tuple else raw_bytes_list
+                        )
+                    else:
+                        raw_list = table.get_typed_list(
+                            field_prefix,
+                            elem_type,
+                            list(value) if value is not None else [],
+                        )
+                        new_value = tuple(raw_list) if origin is tuple else raw_list
                 elif inspect.isclass(field_type) and (
                     issubclass(field_type, enum.Enum)
                     or hasattr(field_type, "__members__")
