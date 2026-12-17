@@ -111,7 +111,7 @@ class LogTable:
         type_str: str = "",
         unit: Optional[str] = None,
     ) -> None:
-        """Puts a value, struct, enum, color, or `to_log` input into the table."""
+        """Puts a value, struct, enum, color, or 2D sequence into the table."""
         if value is None:
             return
         if hasattr(value, "WPIStruct"):
@@ -123,7 +123,35 @@ class LogTable:
                 unit,
             )
             self.put_value(key, log_value)
-        elif is_wpistruct_array(value):
+        elif hasattr(value, "to_log"):
+            if self.depth > _MAX_RECURSION_DEPTH:
+                print(
+                    f"[PyKit] Detected recursive table structure when logging {self.prefix}{key}."
+                )
+                return
+            value.to_log(self, key)
+        elif isinstance(value, (list, tuple)):
+            self._put_sequence(key, value, type_str, unit)
+        else:
+            self.put_value(key, LogValue(value, type_str, unit))
+
+    def _put_sequence(
+        self,
+        key: str,
+        value: list[Any] | tuple[Any, ...],
+        type_str: str,
+        unit: Optional[str],
+    ) -> None:
+        if not value:
+            self.put_value(
+                key,
+                LogValue.with_type(
+                    LogValue.LoggableType.INTEGER_ARRAY, [], type_str, unit
+                ),
+            )
+            return
+
+        if is_wpistruct_array(value):
             seq = list(value) if isinstance(value, tuple) else value
             self.add_struct_schema(seq[0], set())
             log_value = LogValue.with_type(
@@ -133,15 +161,61 @@ class LogTable:
                 unit,
             )
             self.put_value(key, log_value)
-        elif hasattr(value, "to_log"):
-            if self.depth > _MAX_RECURSION_DEPTH:
-                print(
-                    f"[PyKit] Detected recursive table structure when logging {self.prefix}{key}."
+            return
+
+        first = value[0]
+        if isinstance(first, (bytes, bytearray, memoryview)) and all(
+            isinstance(x, (bytes, bytearray, memoryview)) for x in value
+        ):
+            self.put(f"{key}/length", len(value))
+            for idx, item in enumerate(value):
+                self.put(f"{key}/{idx}", item, type_str=type_str, unit=unit)
+            return
+
+        if isinstance(first, (list, tuple)) and all(
+            isinstance(x, (list, tuple)) for x in value
+        ):
+            self.put(f"{key}/length", len(value))
+            sample_lv = self._infer_row_template(value, type_str, unit)
+            for idx, row in enumerate(value):
+                if row:
+                    self.put(f"{key}/{idx}", row, type_str=type_str, unit=unit)
+                elif sample_lv is not None:
+                    empty_val: Any = (
+                        b"" if sample_lv.custom_type.startswith("struct:") else []
+                    )
+                    row_full_key = f"{self.prefix}{key}/{idx}"
+                    typed_empty = LogValue.with_type(
+                        sample_lv.log_type, empty_val, sample_lv.custom_type, unit
+                    )
+                    existing = self.data.get(row_full_key)
+                    if existing is None or (
+                        existing.log_type == typed_empty.log_type
+                        and existing.custom_type == typed_empty.custom_type
+                    ):
+                        self.data[row_full_key] = typed_empty
+            return
+
+        self.put_value(key, LogValue(value, type_str, unit))
+
+    def _infer_row_template(
+        self,
+        rows: list[Any] | tuple[Any, ...],
+        type_str: str,
+        unit: Optional[str],
+    ) -> Optional[LogValue]:
+        for row in rows:
+            if not row:
+                continue
+            if is_wpistruct_array(row):
+                return LogValue.with_type(
+                    LogValue.LoggableType.RAW,
+                    b"",
+                    "struct:" + wpistruct.get_type_name(row[0].__class__) + "[]",
+                    unit,
                 )
-                return
-            value.to_log(self, key)
-        else:
-            self.put_value(key, LogValue(value, type_str, unit))
+            return LogValue(row, type_str, unit)
+        return None
 
     def put_value(self, key: str, log_value: LogValue) -> None:
         """Puts a pre-constructed `LogValue` into the table."""
@@ -359,6 +433,17 @@ class LogTable:
         else:
             result = self.get(key, default_value)
         return cast(list[_T], result)
+
+    def get_2d(
+        self, key: str, elem_type: type[_T], default_value: list[Any]
+    ) -> list[Any]:
+        """Gets a 2D array (`list[bytes]` or `list[list[elem_type]]`) from the table."""
+        if (self.prefix + key + "/length") not in self.data:
+            return default_value
+        length = self.get_integer(f"{key}/length", 0)
+        if elem_type is bytes:
+            return [self.get_raw(f"{key}/{i}", b"") for i in range(length)]
+        return [self.get_typed_list(f"{key}/{i}", elem_type, []) for i in range(length)]
 
     def get_all(self, subtable_only: bool = False) -> dict[str, LogValue]:
         """Returns all entries in the table, optionally filtered by `self.prefix`."""

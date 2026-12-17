@@ -7,6 +7,7 @@ from wpiutil import Color, Color8Bit
 from pykit.logdatareceiver import LogDataReceiver
 from pykit.logreplaysource import LogReplaySource
 from pykit.logtable import LogTable
+from pykit.logvalue import LogValue
 
 
 class _IntakeMode(Enum):
@@ -125,3 +126,18 @@ def test_logtable_enums_tuples_and_typed_getters():
     assert table.get_struct("RobotPose", Pose2d, Pose2d()) == pose
     table.put("PoseArray", (pose, Pose2d(3.0, 4.0, Rotation2d(1.0))))
     assert len(table.get_struct_array("PoseArray", Pose2d, [])) == 2
+
+    # 2D arrays including byte[][] and leading/trailing empty rows
+    table.put("RawPackets", [b"\x01\x02", b"\x03"])
+    assert table.get_2d("RawPackets", bytes, []) == [b"\x01\x02", b"\x03"]
+
+    table.put("Matrix", [[], [1.0, 2.5]])
+    assert table.get_integer("Matrix/length", 0) == 2
+    assert (
+        root.get_all(False)["/RealOutputs/Matrix/0"].log_type
+        == LogValue.LoggableType.DOUBLE_ARRAY
+    )
+    assert table.get_2d("Matrix", float, []) == [[], [1.0, 2.5]]
+
+    table.put("PoseGrid", [[pose], []])
+    assert table.get_2d("PoseGrid", Pose2d, []) == [[pose], []]
