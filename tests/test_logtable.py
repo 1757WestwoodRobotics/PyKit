@@ -1,9 +1,18 @@
+from enum import Enum
+
+import hal
 from wpimath import Pose2d, Rotation2d
 from wpiutil import Color, Color8Bit
 
 from pykit.logdatareceiver import LogDataReceiver
 from pykit.logreplaysource import LogReplaySource
 from pykit.logtable import LogTable
+
+
+class _IntakeMode(Enum):
+    OFF = 0
+    IN = 1
+    OUT = 2
 
 
 def test_logtable_put_and_get():
@@ -93,3 +102,26 @@ def test_logtable_color_roundtrip():
     assert (
         table.get_color8bit("Color8", Color8Bit()).hex_string() == color8.hex_string()
     )
+
+
+def test_logtable_enums_tuples_and_typed_getters():
+    root = LogTable(2_000_000, "/")
+    table = root.get_subtable("RealOutputs")
+    table.put("IgnoredNone", None)
+    assert "/RealOutputs/IgnoredNone" not in root.get_all(False)
+
+    table.put("Mode", _IntakeMode.IN)
+    table.put("ModeList", [_IntakeMode.OFF, _IntakeMode.OUT])
+    table.put("HalMode", hal.RobotMode.TELEOPERATED)
+    assert table.get_string("Mode", "") == "IN"
+    assert table.get_string("HalMode", "") == "TELEOPERATED"
+    assert table.get_typed_list("ModeList", _IntakeMode, []) == [
+        _IntakeMode.OFF,
+        _IntakeMode.OUT,
+    ]
+
+    pose = Pose2d(1.0, 2.0, Rotation2d(0.5))
+    table.put("RobotPose", pose)
+    assert table.get_struct("RobotPose", Pose2d, Pose2d()) == pose
+    table.put("PoseArray", (pose, Pose2d(3.0, 4.0, Rotation2d(1.0))))
+    assert len(table.get_struct_array("PoseArray", Pose2d, [])) == 2

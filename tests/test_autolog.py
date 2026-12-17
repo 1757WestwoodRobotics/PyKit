@@ -47,6 +47,8 @@ class ComplexInputs:
     sub: SubSystemInputs = field(default_factory=SubSystemInputs)
     led_color: Color = field(default_factory=lambda: Color.from_string("#7F3FBF"))
     led_color8: Color8Bit = field(default_factory=lambda: Color8Bit(10, 20, 30))
+    raw_blob: bytes = b"\x01\x02"
+    modes: list[RobotMode] = field(default_factory=lambda: [RobotMode.TELEOP])
 
 
 @autologgable_output
@@ -63,6 +65,10 @@ class MockDriveSubsystem:
     @autolog_output(key="Drive/IsActive")
     def is_active(self) -> bool:
         return self.speed > 0.0
+
+    @autolog_output(key="Drive/Mode")
+    def get_mode(self) -> RobotMode:
+        return RobotMode.AUTO
 
     @autolog_output(key="Drive/StatusColor")
     def get_color(self) -> Color:
@@ -81,6 +87,8 @@ def test_autolog_to_from_log_roundtrip():
     original.sub.mode = RobotMode.AUTO
     original.led_color = Color(0.25, 0.5, 0.75)
     original.led_color8 = Color8Bit(64, 128, 192)
+    original.raw_blob = b"\xaa\xbb"
+    original.modes = [RobotMode.DISABLED, RobotMode.AUTO]
 
     original.to_log(table, "/Inputs")
 
@@ -99,6 +107,8 @@ def test_autolog_to_from_log_roundtrip():
     restored.sub.mode = RobotMode.DISABLED
     restored.led_color = Color.BLACK
     restored.led_color8 = Color8Bit()
+    restored.raw_blob = b""
+    restored.modes = []
 
     restored.from_log(table, "/Inputs")
 
@@ -115,6 +125,8 @@ def test_autolog_to_from_log_roundtrip():
     assert restored.coords == (10.0, 20.0)
     assert restored.led_color.hex_string() == original.led_color.hex_string()
     assert restored.led_color8.hex_string() == original.led_color8.hex_string()
+    assert restored.raw_blob == b"\xaa\xbb"
+    assert restored.modes == [RobotMode.DISABLED, RobotMode.AUTO]
 
 
 def test_autolog_output_manager():
@@ -127,6 +139,7 @@ def test_autolog_output_manager():
 
     assert table.get_double("Drive/Speed", 0.0) == 7.2
     assert table.get_boolean("Drive/IsActive", False) is True
+    assert table.get_string("Drive/Mode", "") == "AUTO"
     assert table.get_string("Drive/StatusColor", "") == Color.RED.hex_string()
     assert "/RealOutputs/Drive/Speed" in root.data
     assert "/RealOutputs//RealOutputs/Drive/Speed" not in root.data
