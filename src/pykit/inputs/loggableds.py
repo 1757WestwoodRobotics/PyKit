@@ -66,7 +66,7 @@ class LoggedDriverStation:
         table.put("MatchTime", float(MatchState.get_match_time()), unit="seconds")
 
         table.put("Enabled", RobotState.is_enabled())
-        table.put("RobotMode", RobotState.get_robot_mode().value)
+        table.put("RobotMode", RobotState.get_robot_mode().name)
         table.put("OpModeId", RobotState.get_opmode_id())
         table.put("OpMode", RobotState.get_opmode() or "")
         table.put("EmergencyStop", RobotState.is_e_stopped())
@@ -159,11 +159,10 @@ class LoggedDriverStation:
         DriverStationSim.set_match_time(table.get_double("MatchTime", -1.0))
 
         DriverStationSim.set_enabled(table.get_boolean("Enabled", False))
-        robot_mode_val = table.get_integer("RobotMode", hal.RobotMode.UNKNOWN.value)
-        try:
-            DriverStationSim.set_robot_mode(hal.RobotMode(robot_mode_val))
-        except ValueError:
-            DriverStationSim.set_robot_mode(hal.RobotMode.UNKNOWN)
+        robot_mode_name = table.get_string("RobotMode", hal.RobotMode.UNKNOWN.name)
+        DriverStationSim.set_robot_mode(
+            hal.RobotMode.__members__.get(robot_mode_name, hal.RobotMode.UNKNOWN)
+        )
         DriverStationSim.set_opmode(table.get_integer("OpModeId", 0))
         DriverStationSim.set_e_stop(table.get_boolean("EmergencyStop", False))
         DriverStationSim.set_fms_attached(table.get_boolean("FMSAttached", False))
