@@ -1,413 +1,480 @@
-from typing import Any, Optional
+import gc
+import inspect
+import os
 import sys
 import threading
+from typing import Any, Optional
 
-from wpilib import RobotController
+from wpilib import RobotBase, RobotController, Timer
+import wpiutil
+from wpiutil import Alert
+
 from pykit.alertlogger import AlertLogger
 from pykit.autolog import AutoLogInputManager, AutoLogOutputManager
 from pykit.inputs.loggableds import LoggedDriverStation
 from pykit.inputs.loggablepowerdistribution import LoggedPowerDistribution
 from pykit.inputs.loggablesystemstats import LoggedSystemStats
-from pykit.logdatareciever import LogDataReciever
+from pykit.logdatareceiver import LogDataReceiver
 from pykit.logreplaysource import LogReplaySource
 from pykit.logtable import LogTable
 from pykit.networktables.loggednetworkinput import LoggedNetworkInput
+from pykit.radiologger import RadioLogger
+from pykit.receiverthread import RECEIVER_QUEUE_CAPACITY, ReceiverThread
+
+_RECEIVER_QUEUE_WARNING_THRESHOLD = int(RECEIVER_QUEUE_CAPACITY * 0.2)
+_RECEIVER_QUEUE_WARNING_RISE_NS = 3_000_000_000
+_RECEIVER_QUEUE_ALERT_MIN_NS = 30_000_000_000
 
 
 class _ConsoleRecorder:
-    def __init__(self, orig):
+    def __init__(self, orig: Any) -> None:
         self.orig = orig
         self.lock = threading.Lock()
-        self.buffer = ""
+        self.chunks: list[str] = []
 
-    def write(self, s):
+    def write(self, s: str) -> int:
         try:
+            self.orig.write(s)
+            try:
+                self.orig.flush()
+            except (OSError, ValueError):
+                pass
             with self.lock:
-                # always write through to original stream
-                self.orig.write(s)
-                try:
-                    self.orig.flush()
-                except (OSError, ValueError):
-                    # I/O errors or writing to a closed stream
-                    pass
-                # buffer until newline then record each line
-                self.buffer += s
-                while "\n" in self.buffer:
-                    line, self.buffer = self.buffer.split("\n", 1)
-                    try:
-                        # Logger may not yet be initialized when class is defined; reference at runtime
-                        Logger.recordOutput("Console", line)
-                    except (AttributeError, RuntimeError, ValueError):
-                        # Logger may not be ready or the logging backend raised an error
-                        pass
+                self.chunks.append(s)
         except (OSError, ValueError, RuntimeError):
-            # Locking errors, I/O errors, or value errors from stream operations
             pass
+        return len(s)
 
-    def flush(self):
-        if self.buffer:
-            Logger.recordOutput("Console", self.buffer)
-            self.buffer = ""
+    def flush(self) -> None:
         try:
             self.orig.flush()
         except (OSError, ValueError):
-            # I/O errors or writing to a closed stream
             pass
+
+    def drain(self) -> str:
+        with self.lock:
+            if not self.chunks:
+                return ""
+            out = "".join(self.chunks)
+            self.chunks.clear()
+            return out
 
 
 class Logger:
-    """Manages the logging and replay of data for the robot."""
+    """Central manager for recording and replaying robot telemetry in nanoseconds."""
 
-    replaySource: Optional[LogReplaySource] = None
+    replay_source: Optional[LogReplaySource] = None
     running: bool = False
-    cycleCount: int = 0
+    cycle_count: int = 0
     entry: LogTable = LogTable(0)
-    outputTable: LogTable = LogTable(0)
+    output_table: LogTable = LogTable(0)
     metadata: dict[str, str] = {}
-    checkConsole: bool = True
+    check_console: bool = True
+    check_robot_base: bool = True
+    robot_base_prefix: str = "LoggedRobot"
 
-    # Internal fields for console capturing
     _orig_stdout: Optional[Any] = None
     _orig_stderr: Optional[Any] = None
+    _orig_get_time: Optional[Any] = None
+    _orig_timer_get_timestamp: Optional[Any] = None
     _console_wrapped: bool = False
-    _console_recorder_stdout: Optional[Any] = None
-    _console_recorder_stderr: Optional[Any] = None
+    _console_stdout: Optional[_ConsoleRecorder] = None
+    _console_stderr: Optional[_ConsoleRecorder] = None
 
-    dataRecievers: list[LogDataReciever] = []
-    dashboardInputs: list[LoggedNetworkInput] = []
+    data_receivers: list[LogDataReceiver] = []
+    dashboard_inputs: list[LoggedNetworkInput] = []
+    _receiver_thread: Optional[ReceiverThread] = None
 
-    @classmethod
-    def setReplaySource(cls, replaySource: LogReplaySource) -> None:
-        """
-        Sets the log replay source for replaying logged robot runs.
+    _receiver_queue_fault: bool = False
+    _last_receiver_queue_fault_ns: int = -(10**18)
+    _receiver_queue_warning_start_ns: Optional[int] = None
+    _last_receiver_queue_warning_ns: int = -(10**18)
+    _receiver_queue_alert = Alert(
+        "AdvantageKit",
+        "receiver-queue",
+        "Log data receivers are not keeping up, some PyKit data will be lost.",
+        Alert.Level.MEDIUM,
+    )
+    _receiver_queue_warning_alert = Alert(
+        "AdvantageKit",
+        "receiver-queue-warning",
+        "Log data receivers are falling behind.",
+        Alert.Level.LOW,
+    )
+    _last_gc_collections: int = 0
 
-        When set, PyKit operates in replay mode, reading inputs from the replay
-        source file instead of live hardware sensors.
+    class AdvancedHooks:
+        """Hooks for custom robot base classes."""
 
-        :param replaySource: The `LogReplaySource` instance (e.g. `WPILOGReader`) to read log entries from.
-
-        Example:
-            >>> log_path = os.path.abspath("pyLogs/pykit_2026.wpilog")
-            >>> Logger.setReplaySource(WPILOGReader(log_path))
-        """
-        cls.replaySource = replaySource
-
-    @classmethod
-    def isReplay(cls) -> bool:
-        """
-        Checks whether the logger is currently running in replay mode.
-
-        :return: True if a replay source has been configured, False if running on live hardware or simulation.
-
-        Example:
-            >>> if Logger.isReplay():
-            ...     print("Running in replay mode")
-        """
-        return cls.replaySource is not None
+        @staticmethod
+        def disable_robot_base_check() -> None:
+            """Disables verifying that `LoggedRobot` or `LoggedOpModeRobot` is used."""
+            Logger.check_robot_base = False
 
     @classmethod
-    def recordOutput(cls, key: str, value: Any, unit: Optional[str] = None) -> None:
-        """
-        Records an output value to the active log table (`/RealOutputs` or `/ReplayOutputs`).
+    def reset(cls) -> None:
+        """Resets registered receivers, inputs, metadata, and flags (for tests)."""
+        cls.replay_source = None
+        cls.running = False
+        cls.cycle_count = 0
+        cls.entry = LogTable(0)
+        cls.output_table = LogTable(0)
+        cls.metadata.clear()
+        cls.data_receivers.clear()
+        cls.dashboard_inputs.clear()
+        cls._receiver_thread = None
+        cls._receiver_queue_fault = False
+        cls._last_receiver_queue_fault_ns = -(10**18)
+        cls._receiver_queue_warning_start_ns = None
+        cls._last_receiver_queue_warning_ns = -(10**18)
+        cls._receiver_queue_alert.set(False)
+        cls._receiver_queue_warning_alert.set(False)
+        cls.check_robot_base = True
+        cls.check_console = True
+        cls.robot_base_prefix = "LoggedRobot"
+        AlertLogger.reset()
 
-        This method is used to record user-defined telemetry data, setpoints, odometry trajectories,
-        and debug metrics.
+    @classmethod
+    def disable_console_capture(cls) -> None:
+        """Disables automatic stdout/stderr capture to `Console`."""
+        cls.check_console = False
 
-        :param key: The log key under which to store the value (e.g., `"Drive/LeftSetpoint"`, `"Odometry/Robot"`).
-        :param value: The value to record (supports primitives, lists, strings, and WPILib structs).
-        :param unit: Optional unit of measurement string (e.g., `"volts"`, `"rad/s"`).
-
-        Example:
-            >>> Logger.recordOutput("Drive/LeftSetpoint", 12.5, unit="rad/s")
-            >>> Logger.recordOutput("Odometry/Trajectory", activePath)
-        """
+    @classmethod
+    def set_replay_source(cls, replay_source: Optional[LogReplaySource]) -> None:
+        """Sets the log replay source; ignored when running on real hardware."""
         if cls.running:
-            cls.outputTable.put(key, value, unit=unit)
+            return
+        if RobotBase.is_real():
+            print("[PyKit] Replay mode is disabled on real robot hardware.")
+            return
+        cls.replay_source = replay_source
 
     @classmethod
-    def recordMetadata(cls, key: str, value: str) -> None:
-        """
-        Records robot run metadata (e.g., robot name, Git commit hash, deploy host).
+    def is_replay(cls) -> bool:
+        """Returns True if a replay source is configured."""
+        return cls.replay_source is not None
 
-        Metadata entries are logged once at startup into `/RealMetadata` or `/ReplayMetadata`.
+    @classmethod
+    def has_replay_source(cls) -> bool:
+        """Alias for `is_replay()` matching AdvantageKit."""
+        return cls.replay_source is not None
 
-        :param key: Metadata key string (e.g., `"Git Hash"`, `"Deploy Host"`).
-        :param value: Metadata value string.
+    @classmethod
+    def record_output(
+        cls,
+        key: str,
+        value: Any,
+        unit: Optional[str] = None,
+        type_str: str = "",
+    ) -> None:
+        """Records a value to `/RealOutputs` or `/ReplayOutputs`."""
+        if cls.running:
+            cls.output_table.put(key, value, type_str=type_str, unit=unit)
 
-        Example:
-            >>> Logger.recordMetadata("Robot", "DiffDrive")
-            >>> Logger.recordMetadata("Git Hash", deploy_config.get("git-hash", ""))
-        """
-        if not cls.isReplay():
+    @classmethod
+    def record_metadata(cls, key: str, value: str) -> None:
+        """Records run metadata into `/RealMetadata` or `/ReplayMetadata`."""
+        if not cls.is_replay() and not cls.running:
             cls.metadata[key] = value
 
     @classmethod
-    def processInputs(cls, prefix: str, inputs: Any) -> None:
-        """
-        Processes an I/O inputs object for hardware isolation.
-
-        In normal/simulation mode, calls `inputs.toLog(table, prefix)` to log sensor readings.
-        In replay mode, calls `inputs.fromLog(table, prefix)` to replay stored sensor readings.
-
-        :param prefix: The log key prefix for the I/O object (e.g., `"Drive"`, `"Drive/Gyro"`).
-        :param inputs: The I/O inputs dataclass instance decorated with `@autolog`.
-
-        Example:
-            >>> class Drive(Subsystem):
-            ...     def periodic(self) -> None:
-            ...         self.io.updateInputs(self.inputs)
-            ...         Logger.processInputs("Drive", self.inputs)
-        """
+    def process_inputs(cls, prefix: str, inputs: Any) -> None:
+        """Logs or replays an `@autolog` input dataclass."""
         if cls.running:
-            if cls.isReplay():
-                inputs.fromLog(cls.entry, prefix)
+            if cls.is_replay():
+                inputs.from_log(cls.entry, prefix)
             else:
-                inputs.toLog(cls.entry, prefix)
+                inputs.to_log(cls.entry, prefix)
 
     @classmethod
-    def addDataReciever(cls, reciever: LogDataReciever) -> None:
-        """
-        Adds a data receiver backend to consume logged data tables every cycle.
-
-        :param reciever: An instance of `LogDataReciever` (e.g., `WPILOGWriter`, `NT4Publisher`).
-
-        Example:
-            >>> Logger.addDataReciever(NT4Publisher(actLikeAKit=True))
-            >>> Logger.addDataReciever(WPILOGWriter())
-        """
-        cls.dataRecievers.append(reciever)
+    def add_data_receiver(cls, receiver: LogDataReceiver) -> None:
+        """Adds a `LogDataReceiver` before `Logger.start()`."""
+        if not cls.running:
+            cls.data_receivers.append(receiver)
 
     @classmethod
-    def registerDashboardInput(cls, dashboardInput: LoggedNetworkInput) -> None:
-        """
-        Registers a NetworkTables dashboard input for automatic periodic updates.
+    def register_dashboard_input(cls, dashboard_input: LoggedNetworkInput) -> None:
+        """Registers a `LoggedNetworkInput` for periodic updates."""
+        cls.dashboard_inputs.append(dashboard_input)
 
-        :param dashboardInput: The `LoggedNetworkInput` instance to update periodically.
+    @classmethod
+    def _detect_robot_base(cls) -> None:
+        frame = inspect.currentframe()
+        try:
+            while frame is not None:
+                self_obj = frame.f_locals.get("self")
+                prefix = getattr(self_obj, "_pykit_robot_prefix", None)
+                if prefix in ("LoggedRobot", "LoggedOpModeRobot"):
+                    cls.robot_base_prefix = prefix
+                    return
+                frame = frame.f_back
+        finally:
+            del frame
 
-        Example:
-            >>> auto_chooser = LoggedDashboardChooser("Auto Routine")
-            >>> Logger.registerDashboardInput(auto_chooser)
-        """
-        cls.dashboardInputs.append(dashboardInput)
+        if cls.check_robot_base:
+            raise RuntimeError(
+                "Main robot class must inherit from LoggedRobot or LoggedOpModeRobot "
+                "when using PyKit (or call Logger.AdvancedHooks.disable_robot_base_check())."
+            )
 
     @classmethod
     def start(cls) -> None:
-        """
-        Initializes and starts the logging framework.
+        """Initializes logging, metadata, console capture, time source, and receiver thread."""
+        if cls.running:
+            return
 
-        Sets up metadata tables, output subtables, console redirection, and time sources.
-        Should be called in the robot constructor or `robotInit()`.
+        cls._detect_robot_base()
 
-        Example:
-            >>> class MyRobot(LoggedRobot):
-            ...     def __init__(self):
-            ...         super().__init__()
-            ...         Logger.addDataReciever(WPILOGWriter())
-            ...         Logger.start()
-        """
-        if not cls.running:
-            cls.running = True
-            cls.cycleCount = 0
-            print("Logger started")
+        if cls.replay_source is not None:
+            hal_sim_env = os.environ.get("HALSIM_EXTENSIONS", "")
+            if hal_sim_env:
+                print(
+                    "[PyKit] WARNING: HALSIM_EXTENSIONS is set while running replay; "
+                    "disable HAL sim extensions for deterministic replay."
+                )
 
-            if cls.isReplay():
-                rs = cls.replaySource
-                if rs is not None:
-                    rs.start()
+        cls.running = True
+        cls.cycle_count = 0
+        cls.entry = LogTable(0)
+        cls._last_gc_collections = sum(s["collections"] for s in gc.get_stats())
+        AlertLogger.reset()
 
-            if not cls.isReplay():
-                print("Logger in normal logging mode")
-                cls.outputTable = cls.entry.getSubTable("RealOutputs")
-            else:
-                print("Logger in replay mode")
-                cls.outputTable = cls.entry.getSubTable("ReplayOutputs")
+        if cls.replay_source is not None:
+            cls.replay_source.start()
+            cls.output_table = cls.entry.get_subtable("ReplayOutputs")
+            metadata_table = cls.entry.get_subtable("ReplayMetadata")
+        else:
+            cls.output_table = cls.entry.get_subtable("RealOutputs")
+            metadata_table = cls.entry.get_subtable("RealMetadata")
 
-            metadataTable = cls.entry.getSubTable(
-                "ReplayMetadata" if cls.isReplay() else "RealMetadata"
-            )
+        for key, value in cls.metadata.items():
+            metadata_table.put(key, value)
 
-            for key, value in cls.metadata.items():
-                metadataTable.put(key, value)
+        if cls.check_console and not cls._console_wrapped:
+            try:
+                cls._orig_stdout = sys.stdout
+                cls._orig_stderr = sys.stderr
+                cls._console_stdout = _ConsoleRecorder(cls._orig_stdout)
+                cls._console_stderr = _ConsoleRecorder(cls._orig_stderr)
+                sys.stdout = cls._console_stdout
+                sys.stderr = cls._console_stderr
+                cls._console_wrapped = True
+            except (AttributeError, RuntimeError, TypeError):
+                pass
 
-            # Setup console capture to record prints under "Console"
-            if cls.checkConsole and not cls._console_wrapped:
-                try:
-                    cls._orig_stdout = sys.stdout
-                    cls._orig_stderr = sys.stderr
-                    cls._console_recorder_stdout = _ConsoleRecorder(cls._orig_stdout)
-                    cls._console_recorder_stderr = _ConsoleRecorder(cls._orig_stderr)
-                    sys.stdout = cls._console_recorder_stdout
-                    sys.stderr = cls._console_recorder_stderr
-                    cls._console_wrapped = True
-                except (AttributeError, RuntimeError, TypeError):
-                    # If sys streams are missing or recorder construction failed
-                    pass
+        cls._receiver_thread = ReceiverThread(cls.data_receivers)
+        cls._receiver_thread.start()
 
-            RobotController.setTimeSource(cls.getTimestamp)
-            cls.startReciever()
-            cls.periodicBeforeUser()
-
-    @classmethod
-    def startReciever(cls) -> None:
-        """Starts all registered data receivers (e.g. opens log files and NetworkTables topics)."""
-        for reciever in cls.dataRecievers:
-            reciever.start()
+        # shortcut: RobotController.set_time_source(fn) in wpilib 2027.0.0a8 segfaults at Py_Finalize(),
+        # restore set_time_source once upstream clears its static std::function on shutdown.
+        cls._orig_get_time = RobotController.get_time
+        cls._orig_timer_get_timestamp = Timer.get_timestamp
+        RobotController.get_time = staticmethod(cls.get_timestamp)  # type: ignore[method-assign]
+        Timer.get_timestamp = staticmethod(  # type: ignore[method-assign]
+            lambda: cls.get_timestamp() / 1_000_000_000.0
+        )
+        wpiutil.set_now_impl(cls.get_timestamp)
+        cls.periodic_before_user()
 
     @classmethod
     def end(cls) -> None:
-        """Stops the logger and all registered data receivers, releasing resources and files."""
-        if cls.running:
-            cls.running = False
-            print("Logger ended")
+        """Stops the logger, drains the background receiver queue, and releases resources."""
+        if not cls.running:
+            return
+        cls.running = False
 
-            # Restore console if we wrapped it
-            if cls._console_wrapped:
-                try:
-                    if cls._orig_stdout is not None:
-                        sys.stdout = cls._orig_stdout
-                    if cls._orig_stderr is not None:
-                        sys.stderr = cls._orig_stderr
-                except (AttributeError, RuntimeError):
-                    # Restoring original streams failed
-                    pass
-                cls._console_wrapped = False
-                cls._console_recorder_stdout = None
-                cls._console_recorder_stderr = None
-                cls._orig_stdout = None
-                cls._orig_stderr = None
+        if cls._console_wrapped:
+            try:
+                if cls._orig_stdout is not None:
+                    sys.stdout = cls._orig_stdout
+                if cls._orig_stderr is not None:
+                    sys.stderr = cls._orig_stderr
+            except (AttributeError, RuntimeError):
+                pass
+            cls._console_wrapped = False
+            cls._console_stdout = None
+            cls._console_stderr = None
+            cls._orig_stdout = None
+            cls._orig_stderr = None
 
-            if cls.isReplay():
-                rs = cls.replaySource
-                if rs is not None:
-                    rs.end()
+        if cls.replay_source is not None:
+            cls.replay_source.end()
 
-            RobotController.setTimeSource(RobotController.getFPGATime)
-            for reciever in cls.dataRecievers:
-                reciever.end()
+        if cls._receiver_thread is not None:
+            cls._receiver_thread.shutdown_and_join()
+            cls._receiver_thread = None
 
-    @classmethod
-    def getTimestamp(cls) -> int:
-        """
-        Gets the current timestamp for logging in microseconds.
-
-        In replay mode, returns the timestamp of the active replay frame.
-        In normal mode, returns the current FPGA hardware timestamp.
-
-        :return: Current timestamp in microseconds.
-        """
-        if cls.isReplay():
-            return cls.entry.getTimestamp()
-        return int(RobotController.getFPGATime())
+        LoggedSystemStats.end()
+        RadioLogger.end()
+        if cls._orig_get_time is not None:
+            RobotController.get_time = cls._orig_get_time  # type: ignore[method-assign]
+            cls._orig_get_time = None
+        if cls._orig_timer_get_timestamp is not None:
+            Timer.get_timestamp = cls._orig_timer_get_timestamp  # type: ignore[method-assign]
+            cls._orig_timer_get_timestamp = None
+        wpiutil.set_now_impl(None)
 
     @classmethod
-    def periodicBeforeUser(cls) -> None:
-        """
-        Executes pre-user code logging operations (updates log timestamps and dashboard inputs).
-        Automatically invoked by `LoggedRobot`.
-        """
-        cls.cycleCount += 1
-        if cls.running:
-            entryUpdateStart = RobotController.getFPGATime()
-            if not cls.isReplay():
-                # Normal mode: set current timestamp
-                cls.entry.setTimestamp(RobotController.getFPGATime())
-            else:
-                # Replay mode: load next timestamped data from log
-                rs = cls.replaySource
-                if rs is None or not rs.updateTable(cls.entry):
-                    print("End of replay reached")
-                    if cls.cycleCount == 1:
-                        print(
-                            "[ERROR] This robot did not start properly, is the replay logfile from PyKit?"
-                        )
-                    else:
-                        cls.end()
-                    raise SystemExit(0)
-
-            dsStart = RobotController.getFPGATime()
-            # In replay mode, simulate driver station inputs from log
-            if cls.isReplay():
-                LoggedDriverStation.loadFromTable(
-                    cls.entry.getSubTable("DriverStation")
-                )
-            dashboardInputStart = RobotController.getFPGATime()
-
-            # Update dashboard inputs (choosers, etc.)
-            for dashInput in cls.dashboardInputs:
-                dashInput.periodic()
-
-            dashboardInputEnd = RobotController.getFPGATime()
-
-            cls.recordOutput(
-                "Logger/EntryUpdateMS", (dsStart - entryUpdateStart) / 1000.0
-            )
-            if cls.isReplay():
-                cls.recordOutput(
-                    "Logger/DriverStationMS", (dashboardInputStart - dsStart) / 1000.0
-                )
-            cls.recordOutput(
-                "Logger/DashboardInputsMS",
-                (dashboardInputEnd - dashboardInputStart) / 1000.0,
-            )
+    def get_timestamp(cls) -> int:
+        """Returns the current frame timestamp in nanoseconds."""
+        if cls.is_replay():
+            return cls.entry.get_timestamp()
+        return int(RobotController.get_monotonic_time())
 
     @classmethod
-    def periodicAfterUser(cls, userCodeLength: int = 0, periodicBeforeLength: int = 0) -> None:
-        """
-        Executes post-user code logging operations (saves driver station stats, auto-logged outputs,
-        and dispatches the log table to all registered receivers). Automatically invoked by `LoggedRobot`.
+    def periodic_before_user(cls) -> None:
+        """Updates frame timestamp/replay data and dashboard inputs before user periodic."""
+        cls.cycle_count += 1
+        if not cls.running:
+            return
 
-        :param userCodeLength: User code execution duration in microseconds.
-        :param periodicBeforeLength: Pre-user logging execution duration in microseconds.
-        """
-        if cls.running:
-            dsStart = RobotController.getFPGATime()
-            # In normal mode, save driver station state to log
-            if not cls.isReplay():
-                LoggedDriverStation.saveToTable(cls.entry.getSubTable("DriverStation"))
-            systemStart = RobotController.getFPGATime()
-            if not cls.isReplay():
-                LoggedSystemStats.saveToTable(cls.entry.getSubTable("SystemStats"))
-                pd = LoggedPowerDistribution.getInstance()
-                if pd is not None:
-                    pd.saveToTable(cls.entry.getSubTable("PowerDistribution"))
-            autoLogStart = RobotController.getFPGATime()
-            # Publish all auto-logged outputs
-            AutoLogOutputManager.publish_all(cls.outputTable)
-            alertLogStart = RobotController.getFPGATime()
-            AlertLogger.periodic(cls.outputTable)
-            alertLogEnd = RobotController.getFPGATime()
-            if not cls.isReplay():
-                cls.recordOutput(
-                    "Logger/DriverStationMS", (systemStart - dsStart) / 1000.0
-                )
-                cls.recordOutput(
-                    "Logger/SystemStatsMS", (autoLogStart - systemStart) / 1000.0
-                )
-                # Log all auto-logged inputs
-                for logged_input in AutoLogInputManager.getInputs():
-                    logged_input.toLog(
-                        cls.entry.getSubTable("/"),
-                        "/" + logged_input.__class__.__name__,
+        entry_update_start = RobotController.get_monotonic_time()
+        if cls.replay_source is None:
+            cls.entry.set_timestamp(RobotController.get_monotonic_time())
+        else:
+            if not cls.replay_source.update_table(cls.entry):
+                print("End of replay reached")
+                if cls.cycle_count == 1:
+                    print(
+                        "[ERROR] This robot did not start properly; is the replay logfile from PyKit?"
                     )
+                else:
+                    cls.end()
+                raise SystemExit(0)
 
-            cls.recordOutput(
-                "Logger/AutoLogOutputMS", (alertLogStart - autoLogStart) / 1000.0
-            )
-            cls.recordOutput(
-                "Logger/AlertLoggerMS", (alertLogEnd - alertLogStart) / 1000.0
-            )
-            cls.recordOutput("LoggedRobot/UserCodeMS", userCodeLength / 1000.0)
-            periodicAfterLength = alertLogEnd - dsStart
-            cls.recordOutput(
-                "LoggedRobot/LogPeriodicMS",
-                (periodicBeforeLength + periodicAfterLength) / 1000.0,
-            )
-            cls.recordOutput(
-                "LoggedRobot/FullCycleMS",
-                (periodicBeforeLength + userCodeLength + periodicAfterLength) / 1000.0,
-            )
+        ds_start = RobotController.get_monotonic_time()
+        if cls.replay_source is not None:
+            LoggedDriverStation.load_from_table(cls.entry.get_subtable("DriverStation"))
 
-            # Send log table to all receivers (file writer, NetworkTables, etc.)
-            for reciever in cls.dataRecievers:
-                reciever.putTable(cls.entry)
+        dashboard_start = RobotController.get_monotonic_time()
+        for dash_input in cls.dashboard_inputs:
+            dash_input.periodic()
+        dashboard_end = RobotController.get_monotonic_time()
 
+        cls.record_output(
+            "Logger/EntryUpdateMS", (ds_start - entry_update_start) / 1_000_000.0
+        )
+        if cls.replay_source is not None:
+            cls.record_output(
+                "Logger/DriverStationMS", (dashboard_start - ds_start) / 1_000_000.0
+            )
+        cls.record_output(
+            "Logger/DashboardInputsMS",
+            (dashboard_end - dashboard_start) / 1_000_000.0,
+        )
+
+    @classmethod
+    def periodic_after_user(
+        cls,
+        user_code_length_ns: int = 0,
+        periodic_before_length_ns: int = 0,
+        extra_console_data: Optional[str] = None,
+    ) -> None:
+        """Logs DS/SystemStats/PD/AutoLog/Alerts/Radio/Console and enqueues frame to receivers."""
+        if not cls.running:
+            return
+
+        ds_start = RobotController.get_monotonic_time()
+        if cls.replay_source is None:
+            LoggedDriverStation.save_to_table(cls.entry.get_subtable("DriverStation"))
+
+        system_start = RobotController.get_monotonic_time()
+        if cls.replay_source is None:
+            LoggedSystemStats.save_to_table(cls.entry.get_subtable("SystemStats"))
+            pd = LoggedPowerDistribution.get_instance()
+            if pd is not None:
+                pd.save_to_table(cls.entry.get_subtable("PowerDistribution"))
+
+        autolog_start = RobotController.get_monotonic_time()
+        AutoLogOutputManager.publish_all(cls.output_table)
+
+        alert_start = RobotController.get_monotonic_time()
+        AlertLogger.periodic(cls.output_table)
+
+        radio_start = RobotController.get_monotonic_time()
+        if cls.replay_source is None:
+            RadioLogger.periodic(cls.entry.get_subtable("RadioStatus"))
+
+        console_start = RobotController.get_monotonic_time()
+        if cls.check_console:
+            out_chunk = cls._console_stdout.drain() if cls._console_stdout else ""
+            err_chunk = cls._console_stderr.drain() if cls._console_stderr else ""
+            combined = out_chunk + err_chunk + (extra_console_data or "")
+            if combined:
+                cls.record_output("Console", combined.strip())
+        elif extra_console_data:
+            cls.record_output("Console", extra_console_data.strip())
+
+        gc_start = RobotController.get_monotonic_time()
+        cur_gc = sum(s["collections"] for s in gc.get_stats())
+        gc_collections = max(0, cur_gc - cls._last_gc_collections)
+        cls._last_gc_collections = cur_gc
+        cls.record_output(f"{cls.robot_base_prefix}/GCCounts", float(gc_collections))
+        end_ns = RobotController.get_monotonic_time()
+
+        if cls.replay_source is None:
+            cls.record_output(
+                "Logger/DriverStationMS", (system_start - ds_start) / 1_000_000.0
+            )
+            cls.record_output(
+                "Logger/SystemStatsMS", (autolog_start - system_start) / 1_000_000.0
+            )
+            root_sub = cls.entry.get_subtable("/")
+            for logged_input in AutoLogInputManager.get_inputs():
+                logged_input.to_log(root_sub, "/" + type(logged_input).__name__)
+
+        cls.record_output(
+            "Logger/AutoLogOutputMS", (alert_start - autolog_start) / 1_000_000.0
+        )
+        cls.record_output(
+            "Logger/AlertLoggerMS", (radio_start - alert_start) / 1_000_000.0
+        )
+        cls.record_output(
+            "Logger/RadioLogMS", (console_start - radio_start) / 1_000_000.0
+        )
+        cls.record_output("Logger/ConsoleMS", (gc_start - console_start) / 1_000_000.0)
+
+        periodic_after_ns = end_ns - ds_start
+        cls.record_output(
+            f"{cls.robot_base_prefix}/UserCodeMS", user_code_length_ns / 1_000_000.0
+        )
+        cls.record_output(
+            f"{cls.robot_base_prefix}/LogPeriodicMS",
+            (periodic_before_length_ns + periodic_after_ns) / 1_000_000.0,
+        )
+        cls.record_output(
+            f"{cls.robot_base_prefix}/FullCycleMS",
+            (periodic_before_length_ns + user_code_length_ns + periodic_after_ns)
+            / 1_000_000.0,
+        )
+
+        rt = cls._receiver_thread
+        if rt is not None:
+            rt.log_outputs(cls)
+            enqueued = rt.enqueue(cls.entry, blocking=cls.replay_source is not None)
+            cls._receiver_queue_fault = not enqueued
+
+            if cls.replay_source is None:
+                now_ns = RobotController.get_monotonic_time()
+                if cls._receiver_queue_fault:
+                    cls._last_receiver_queue_fault_ns = now_ns
+                if rt.queue_size() >= _RECEIVER_QUEUE_WARNING_THRESHOLD:
+                    if cls._receiver_queue_warning_start_ns is None:
+                        cls._receiver_queue_warning_start_ns = now_ns
+                    if (
+                        now_ns - cls._receiver_queue_warning_start_ns
+                    ) >= _RECEIVER_QUEUE_WARNING_RISE_NS:
+                        cls._last_receiver_queue_warning_ns = now_ns
+                else:
+                    cls._receiver_queue_warning_start_ns = None
+
+                fault_active = (
+                    now_ns - cls._last_receiver_queue_fault_ns
+                ) < _RECEIVER_QUEUE_ALERT_MIN_NS
+                warn_active = (
+                    not fault_active
+                    and (now_ns - cls._last_receiver_queue_warning_ns)
+                    < _RECEIVER_QUEUE_ALERT_MIN_NS
+                )
+                cls._receiver_queue_alert.set(fault_active)
+                cls._receiver_queue_warning_alert.set(warn_active)
