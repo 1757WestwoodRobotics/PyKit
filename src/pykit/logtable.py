@@ -368,6 +368,8 @@ class LogTable:
         unit: Optional[str],
     ) -> None:
         if not value:
+            if f"{self.prefix}{key}/length" in self.data:
+                self.put(f"{key}/length", 0)
             self.put_value(
                 key,
                 LogValue.with_type(
@@ -419,6 +421,13 @@ class LogTable:
                         and existing.custom_type == typed_empty.custom_type
                     ):
                         self.data[row_full_key] = typed_empty
+                else:
+                    self.put_value(
+                        f"{key}/{idx}",
+                        LogValue.with_type(
+                            LogValue.LoggableType.INTEGER_ARRAY, [], type_str, unit
+                        ),
+                    )
             return
 
         self.put_value(key, LogValue(value, type_str, unit))

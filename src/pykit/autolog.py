@@ -1,6 +1,5 @@
 import dataclasses
 import enum
-import gc
 import inspect
 from types import NoneType, UnionType
 import typing
@@ -66,8 +65,6 @@ class AutoLogOutputManager:
 
     logged_members: typing.Dict[typing.Type, typing.List[MemberSpec]] = {}
 
-    root_cache: typing.List[typing.Any] = []
-    _root_scanned: bool = False
     registered_instances: typing.List[typing.Any] = []
 
     @classmethod
@@ -80,26 +77,25 @@ class AutoLogOutputManager:
     def publish_all(cls, table: LogTable, root_instance=None) -> None:
         """Publishes all registered members of tracked instances."""
         if root_instance is None:
-            if cls.registered_instances:
-                root_instance = cls.registered_instances
-            elif cls._root_scanned:
-                root_instance = cls.root_cache
-            else:
-                root_instance = []
-                for clS in cls.logged_members:
-                    for instance in gc.get_referrers(clS):
-                        if instance.__class__ == clS:
-                            root_instance.append(instance)
-                cls.root_cache = root_instance
-                cls._root_scanned = True
+            root_instance = cls.registered_instances
 
+        seen: set[int] = set()
         for instance in root_instance:
-            cls.publish(instance, table)
+            obj_id = id(instance)
+            if obj_id not in seen:
+                seen.add(obj_id)
+                cls.publish(instance, table)
             if getattr(instance, "_do_autolog", False) and hasattr(
                 instance, "__dict__"
             ):
                 for val in instance.__dict__.values():
-                    if val is not instance and getattr(val, "_do_autolog", False):
+                    val_id = id(val)
+                    if (
+                        val is not instance
+                        and val_id not in seen
+                        and getattr(val, "_do_autolog", False)
+                    ):
+                        seen.add(val_id)
                         cls.publish(val, table)
 
     @classmethod
@@ -115,8 +111,6 @@ class AutoLogOutputManager:
     ) -> None:
         if class_type not in cls.logged_members:
             cls.logged_members[class_type] = []
-            cls.root_cache.clear()
-            cls._root_scanned = False
 
         unbound = getattr(class_type, member_name, None) if is_method else None
         member_spec = MemberSpec(

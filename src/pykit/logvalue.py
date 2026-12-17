@@ -69,7 +69,7 @@ class LogValue:
             self.value = value.hex_string()
             self.log_type = LogValue.LoggableType.STRING
         elif val_type is list or val_type is tuple:
-            seq = list(value) if val_type is tuple else value
+            seq = list(value)
             self.value = seq
             if not seq:
                 self.log_type = LogValue.LoggableType.INTEGER_ARRAY
@@ -81,6 +81,9 @@ class LogValue:
                     for x in seq
                 ):
                     self.log_type = _LIST_TYPE_MAP[first_elem_type]
+                elif all(_is_enum_value(x) for x in seq):
+                    self.value = [x.name for x in seq]
+                    self.log_type = LogValue.LoggableType.STRING_ARRAY
                 elif all(isinstance(x, bool) for x in seq):
                     self.log_type = LogValue.LoggableType.BOOLEAN_ARRAY
                 elif all(isinstance(x, int) and not isinstance(x, bool) for x in seq):
@@ -91,9 +94,6 @@ class LogValue:
                     self.value = [float(x) for x in seq]
                     self.log_type = LogValue.LoggableType.DOUBLE_ARRAY
                 elif all(isinstance(x, str) for x in seq):
-                    self.log_type = LogValue.LoggableType.STRING_ARRAY
-                elif all(_is_enum_value(x) for x in seq):
-                    self.value = [x.name for x in seq]
                     self.log_type = LogValue.LoggableType.STRING_ARRAY
                 elif all(isinstance(x, (Color, Color8Bit)) for x in seq):
                     self.value = [x.hex_string() for x in seq]
@@ -123,7 +123,7 @@ class LogValue:
         """Constructs a `LogValue` with an explicit `LoggableType` without re-inferring."""
         val = LogValue.__new__(LogValue)
         val.log_type = log_type
-        val.value = data
+        val.value = list(data) if isinstance(data, (list, tuple)) else data
         val.custom_type = type_str
         val.unit = unit
         return val

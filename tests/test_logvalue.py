@@ -1,4 +1,4 @@
-from enum import Enum
+from enum import Enum, IntEnum
 
 import pytest
 from wpiutil import Color, Color8Bit
@@ -9,6 +9,11 @@ from pykit.logvalue import LogValue
 class _SampleState(Enum):
     IDLE = 0
     ACTIVE = 1
+
+
+class _SamplePriority(IntEnum):
+    LOW = 1
+    HIGH = 2
 
 
 def test_logvalue_construction_and_types():
@@ -114,3 +119,16 @@ def test_logvalue_extended_types():
 
     with pytest.raises(TypeError):
         LogValue([True, 1])
+
+
+def test_logvalue_int_enum_list():
+    v_int_enums = LogValue([_SamplePriority.LOW, _SamplePriority.HIGH])
+    assert v_int_enums.log_type == LogValue.LoggableType.STRING_ARRAY
+    assert v_int_enums.value == ["LOW", "HIGH"]
+
+
+def test_logvalue_copies_input_list():
+    samples = [1.0, 2.0]
+    v_list = LogValue(samples)
+    samples[0] = 99.0
+    assert v_list.value == [1.0, 2.0]

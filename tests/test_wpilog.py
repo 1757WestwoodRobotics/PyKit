@@ -86,3 +86,31 @@ def test_usb_drive_util_and_writer_mount_fault(monkeypatch):
     writer.put_table(LogTable(20_000_000_000, "/"))
     assert writer.get_file_fault() is True
     writer.end()
+
+
+def test_wpilog_writer_detects_in_place_list_mutation():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_path = str(Path(tmpdir) / "mutated.wpilog")
+        writer = WPILOGWriter(log_path).with_advantage_scope_open_behavior(
+            AdvantageScopeOpenBehavior.NEVER
+        )
+        writer.start()
+
+        speeds = [1.0, 2.0]
+        table1 = LogTable(1_000_000_000, "/")
+        table1.put("Speeds", speeds)
+        writer.put_table(table1)
+
+        speeds[0] = 5.0
+        table2 = LogTable(2_000_000_000, "/")
+        table2.put("Speeds", speeds)
+        writer.put_table(table2)
+        writer.close()
+
+        reader = WPILOGReader(log_path)
+        reader.start()
+        read_table = LogTable(0, "/")
+        assert reader.update_table(read_table) is True
+        assert read_table.get_double_array("Speeds", []) == [1.0, 2.0]
+        assert reader.update_table(read_table) is True
+        assert read_table.get_double_array("Speeds", []) == [5.0, 2.0]

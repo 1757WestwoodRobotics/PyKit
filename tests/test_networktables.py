@@ -109,3 +109,23 @@ def test_logged_network_primitives(monkeypatch):
     assert b.value is False
     assert n.value == 9.0
     assert s.value == "updated"
+
+
+def test_nt4_publisher_detects_in_place_list_mutation():
+    inst = ntcore.NetworkTableInstance.get_default()
+    inst.start_local()
+
+    pub = NT4Publisher(act_like_akit=True)
+    sub = inst.get_double_array_topic("/AdvantageKit/Speeds").subscribe([])
+
+    speeds = [1.0, 2.0]
+    t1 = LogTable(1_000_000_000, "/")
+    t1.put("Speeds", speeds)
+    pub.put_table(t1)
+    assert sub.get() == [1.0, 2.0]
+
+    speeds[0] = 5.0
+    t2 = LogTable(2_000_000_000, "/")
+    t2.put("Speeds", speeds)
+    pub.put_table(t2)
+    assert sub.get() == [5.0, 2.0]

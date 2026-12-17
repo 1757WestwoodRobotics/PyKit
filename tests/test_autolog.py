@@ -158,3 +158,29 @@ def test_autolog_output_manager():
     assert "/RealOutputs/Drive/Speed" in root.data
     assert "/RealOutputs//RealOutputs/Drive/Speed" not in root.data
     assert "/RealOutputs/RealOutputs/Drive/Speed" not in root.data
+
+
+def test_autolog_output_manager_does_not_double_publish_nested_subsystem():
+    @autologgable_output
+    class _ChildSubsystem:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        @autolog_output(key="Child/Value")
+        def get_value(self) -> float:
+            self.calls += 1
+            return 4.2
+
+    @autologgable_output
+    class _ParentContainer:
+        def __init__(self) -> None:
+            self.child = _ChildSubsystem()
+
+    table = LogTable(1_000_000, "/RealOutputs/")
+    parent = _ParentContainer()
+    parent.child.calls = 0
+
+    AutoLogOutputManager.publish_all(table)
+
+    assert table.get_double("Child/Value", 0.0) == 4.2
+    assert parent.child.calls == 1
