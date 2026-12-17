@@ -1,14 +1,22 @@
-from pykit.logger import Logger
+from pykit.autolog import (
+    AutoLogInputManager,
+    AutoLogOutputManager,
+    autolog,
+    autolog_output,
+    autologgable_output,
+)
+from pykit.logdatareceiver import LogDataReceiver
+from pykit.loggedopmoderobot import LoggedOpModeRobot
 from pykit.loggedrobot import LoggedRobot
+from pykit.logger import Logger
+from pykit.logreplaysource import LogReplaySource
 from pykit.logtable import LogTable
 from pykit.logvalue import LogValue
-from pykit.autolog import autolog, autologgable_output, autolog_output, AutoLogInputManager, AutoLogOutputManager
-from pykit.logdatareciever import LogDataReciever
-from pykit.logreplaysource import LogReplaySource
 
 __all__ = [
     "Logger",
     "LoggedRobot",
+    "LoggedOpModeRobot",
     "LogTable",
     "LogValue",
     "autolog",
@@ -16,6 +24,6 @@ __all__ = [
     "autolog_output",
     "AutoLogInputManager",
     "AutoLogOutputManager",
-    "LogDataReciever",
+    "LogDataReceiver",
     "LogReplaySource",
 ]
