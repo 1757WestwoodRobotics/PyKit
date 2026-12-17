@@ -1,6 +1,7 @@
 [MAIN]
 # Use multiple processes to speed up Pylint
 jobs=0
+extension-pkg-allow-list=hal
 
 [MESSAGES CONTROL]
 # Disable checks that conflict with WPILib naming conventions or are too pedantic

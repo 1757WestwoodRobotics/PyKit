@@ -1,7 +1,10 @@
+import gc
 import threading
 
 import pytest
+import wpilib
 from wpilib import RobotBase
+from wpiutil import Color
 
 from pykit.logdatareceiver import LogDataReceiver
 from pykit.logger import Logger
@@ -140,8 +143,6 @@ def test_logger_replay_blocks_and_preserves_frames():
 
 
 def test_logger_gccounts_tracks_actual_collections():
-    import gc
-
     _reset_logger()
     Logger.AdvancedHooks.disable_robot_base_check()
     Logger.start()
@@ -161,9 +162,6 @@ def test_logger_gccounts_tracks_actual_collections():
 
 
 def test_logger_record_output_suppliers_and_telemetry_types():
-    import wpilib
-    from wpiutil import Color
-
     _reset_logger()
     Logger.AdvancedHooks.disable_robot_base_check()
 

@@ -98,7 +98,7 @@ def test_autolog_to_from_log_roundtrip():
     original.matrix = [[4.0], [5.0, 6.0]]
     original.pose_grid = [[Pose2d(2.0, 3.0, Rotation2d(0.5))], []]
 
-    original.to_log(table, "/Inputs")
+    original.to_log(table, "/Inputs")  # pylint: disable=no-member
 
     assert table.get_double("/Inputs/voltage", 0.0) == 13.8
     assert table.get_double("/Inputs/optional_speed", 0.0) == 9.9
@@ -121,7 +121,7 @@ def test_autolog_to_from_log_roundtrip():
     restored.matrix = []
     restored.pose_grid = []
 
-    restored.from_log(table, "/Inputs")
+    restored.from_log(table, "/Inputs")  # pylint: disable=no-member
 
     assert restored.voltage == 13.8
     assert restored.optional_speed == 9.9

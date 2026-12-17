@@ -1,10 +1,12 @@
 from enum import Enum
 
+import hal
 import telemetry
 import wpilib
 from wpimath import Pose2d, Rotation2d
 from wpiutil import Color, Color8Bit
 
+from pykit import logtable
 from pykit.logdatareceiver import LogDataReceiver
 from pykit.logreplaysource import LogReplaySource
 from pykit.logtable import LogTable
@@ -81,8 +83,6 @@ def test_logtable_clone_and_io_traits():
 
 
 def test_logtable_insert_failure_throttled_with_traceback(capsys, monkeypatch):
-    from pykit import logtable
-
     logtable._last_insert_failure_times.clear()
     now = [100.0]
     monkeypatch.setattr(logtable.time, "monotonic", lambda: now[0])
@@ -104,8 +104,6 @@ def test_logtable_insert_failure_throttled_with_traceback(capsys, monkeypatch):
 
 
 def test_logtable_extended_types_and_2d_arrays():
-    import hal
-
     root = LogTable(2_000_000, "/")
     table = root.get_subtable("RealOutputs")
     table.put("IgnoredNone", None)
