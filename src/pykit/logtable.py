@@ -1,21 +1,23 @@
 from typing import Any, Optional, Set, cast
 
 from wpiutil import wpistruct
+
 from pykit.logvalue import LogValue
 
 
+def is_wpistruct_array(value: Any) -> bool:
+    """Returns True if `value` is a non-empty sequence of WPIStruct items."""
+    return (
+        hasattr(value, "__len__")
+        and hasattr(value, "__getitem__")
+        and not isinstance(value, (str, bytes, bytearray))
+        and len(value) > 0
+        and hasattr(value[0], "WPIStruct")
+    )
+
+
 class LogTable:
-    """
-    Represents a timestamped table of log entries for a single robot loop cycle.
-
-    Stores log keys mapping to `LogValue` instances, supporting hierarchical subtables,
-    WPILib struct serialization, primitive type checking, and fast cloning.
-
-    Example:
-        >>> table = LogTable(1000, "/RealOutputs")
-        >>> table.put("Speed", 3.14)
-        >>> speed = table.getDouble("Speed", 0.0)
-    """
+    """Timestamped table of log entries for a single robot loop cycle."""
 
     __slots__ = ("prefix", "depth", "_timestamp", "data")
 
@@ -25,15 +27,6 @@ class LogTable:
     data: dict[str, LogValue]
 
     def __init__(self, timestamp: int, prefix: str = "/") -> None:
-        """
-        Initializes a `LogTable` instance.
-
-        :param timestamp: Hardware timestamp in microseconds.
-        :param prefix: Log key prefix string (defaults to `"/"`).
-
-        Example:
-            >>> table = LogTable(1000, "/RealOutputs")
-        """
         self._timestamp = timestamp
         self.prefix = prefix
         self.depth = 0
@@ -41,285 +34,224 @@ class LogTable:
 
     @staticmethod
     def clone(source: "LogTable") -> "LogTable":
-        """
-        Creates a shallow copy of a `LogTable`.
+        """Creates a shallow copy of `source` with its own data dict."""
+        new_table = LogTable.__new__(LogTable)
+        new_table._timestamp = source._timestamp
+        new_table.prefix = source.prefix
+        new_table.depth = source.depth
+        new_table.data = source.data.copy()
+        return new_table
 
-        :param source: The source `LogTable` instance to clone.
-        :return: A new `LogTable` with shared data dictionary keys.
-
-        Example:
-            >>> cloned_table = LogTable.clone(source_table)
-        """
-        newTable = LogTable.__new__(LogTable)
-        newTable._timestamp = source._timestamp
-        newTable.prefix = source.prefix
-        newTable.depth = source.depth
-        newTable.data = source.data.copy()
-        return newTable
-
-    def getTimestamp(self) -> int:
-        """
-        Gets the table frame timestamp in microseconds.
-
-        :return: Timestamp in microseconds.
-        """
+    def get_timestamp(self) -> int:
+        """Gets the table frame timestamp in nanoseconds."""
         return self._timestamp
 
-    def setTimestamp(self, timestamp: int) -> None:
-        """
-        Sets the table frame timestamp.
-
-        :param timestamp: Microseconds timestamp value.
-        """
+    def set_timestamp(self, timestamp: int) -> None:
+        """Sets the table frame timestamp in nanoseconds."""
         self._timestamp = timestamp
 
-    def writeAllowed(
+    def write_allowed(
         self,
         key: str,
-        logType: LogValue.LoggableType,
-        customType: str,
+        log_type: LogValue.LoggableType,
+        custom_type: str,
     ) -> bool:
-        """
-        Validates if writing a entry to `key` is allowed without type mismatches.
-
-        :param key: Log key name.
-        :param logType: Target `LogValue.LoggableType`.
-        :param customType: Custom type string.
-        :return: True if allowed, False if type mismatch occurs.
-        """
+        """Validates if writing `key` matches existing type metadata."""
         full_key = self.prefix + key
-        if (currentVal := self.data.get(full_key)) is None:
+        if (current_val := self.data.get(full_key)) is None:
             return True
-        if currentVal.log_type != logType:
+        if current_val.log_type != log_type:
             print(
-                f"Failed to write {key}:\nAttempted {logType} but type is {currentVal.log_type}"
+                f"Failed to write {key}:\nAttempted {log_type} but type is {current_val.log_type}"
             )
             return False
-        if customType != currentVal.custom_type:
+        if custom_type != current_val.custom_type:
             print(
-                f"Failed to write {key}:\nAttempted {customType} but type is {currentVal.custom_type}"
+                f"Failed to write {key}:\nAttempted {custom_type} but type is {current_val.custom_type}"
             )
             return False
         return True
 
-    def addStructSchemaNest(self, structname: str, schema: str) -> None:
+    def add_struct_schema_nest(self, struct_name: str, schema: str) -> None:
         """Adds a nested WPILib struct schema definition to `/.schema/`."""
-        key = "/.schema/" + structname
+        key = "/.schema/" + struct_name
         if key in self.data:
             return
-        self.data[key] = LogValue.withType(
-            LogValue.LoggableType.Raw, schema.encode(), "structschema"
+        self.data[key] = LogValue.with_type(
+            LogValue.LoggableType.RAW, schema.encode(), "structschema"
         )
 
-    def addStructSchema(self, struct: Any, seen: Set[str]) -> None:
-        """Adds WPILib struct schema definitions for `struct` and its nested fields to `/.schema/`."""
-        typeString = "struct:" + wpistruct.getTypeName(struct.__class__)
-        key = "/.schema/" + typeString
+    def add_struct_schema(self, struct: Any, seen: Set[str]) -> None:
+        """Adds WPILib struct schema definitions for `struct` and nested fields."""
+        type_string = "struct:" + wpistruct.get_type_name(struct.__class__)
+        key = "/.schema/" + type_string
         if key in self.data:
             return
-        seen.add(typeString)
-        schema = wpistruct.getSchema(struct.__class__)
-        self.data[key] = LogValue.withType(
-            LogValue.LoggableType.Raw, schema.encode(), "structschema"
+        seen.add(type_string)
+        schema = wpistruct.get_schema(struct.__class__)
+        self.data[key] = LogValue.with_type(
+            LogValue.LoggableType.RAW, schema.encode(), "structschema"
         )
 
-        wpistruct.forEachNested(struct.__class__, self.addStructSchemaNest)
-        seen.remove(typeString)
+        wpistruct.for_each_nested(struct.__class__, self.add_struct_schema_nest)
+        seen.remove(type_string)
 
-    def put(self, key: str, value: Any, typeStr: str = "", unit: Optional[str] = None) -> None:
-        """
-        Puts a value into the log table.
-
-        Automatically serializes WPILib structs and struct arrays, infers types,
-        and wraps values in `LogValue` instances.
-
-        :param key: Log entry key (e.g. `"Drive/LeftVelocity"`).
-        :param value: Value to store (int, float, bool, str, list, bytes, or WPILib struct).
-        :param typeStr: Optional custom type string.
-        :param unit: Optional unit of measurement string.
-
-        Example:
-            >>> table.put("Drive/LeftVelocity", 3.5, unit="m/s")
-            >>> table.put("Odometry/RobotPose", pose)
-        """
+    def put(
+        self,
+        key: str,
+        value: Any,
+        type_str: str = "",
+        unit: Optional[str] = None,
+    ) -> None:
+        """Puts a value into the log table, packing WPILib structs automatically."""
         if hasattr(value, "WPIStruct"):
-            self.addStructSchema(value, set())
-            log_value = LogValue.withType(
-                LogValue.LoggableType.Raw,
+            self.add_struct_schema(value, set())
+            log_value = LogValue.with_type(
+                LogValue.LoggableType.RAW,
                 wpistruct.pack(value),
-                "struct:" + wpistruct.getTypeName(value.__class__),
+                "struct:" + wpistruct.get_type_name(value.__class__),
+                unit,
             )
-        elif (
-            hasattr(value, "__iter__")
-            and len(value) > 0
-            and hasattr(value[0], "WPIStruct")
-        ):
-            self.addStructSchema(value[0], set())
-            log_value = LogValue.withType(
-                LogValue.LoggableType.Raw,
-                wpistruct.packArray(value),
-                "struct:" + wpistruct.getTypeName(value[0].__class__) + "[]",
+        elif is_wpistruct_array(value):
+            self.add_struct_schema(value[0], set())
+            log_value = LogValue.with_type(
+                LogValue.LoggableType.RAW,
+                wpistruct.pack_array(value),
+                "struct:" + wpistruct.get_type_name(value[0].__class__) + "[]",
+                unit,
             )
         else:
-            log_value = LogValue(value, typeStr, unit)
-        self.putValue(key, log_value)
+            log_value = LogValue(value, type_str, unit)
+        self.put_value(key, log_value)
 
-    def putValue(self, key: str, log_value: LogValue) -> None:
-        """
-        Puts a pre-constructed `LogValue` instance into the table.
-
-        :param key: Log entry key.
-        :param log_value: The `LogValue` instance to store.
-        """
+    def put_value(self, key: str, log_value: LogValue) -> None:
+        """Puts a pre-constructed `LogValue` into the table."""
         full_key = self.prefix + key
         val = log_value.value
 
-        if type(val) is list and not val:
-            currentVal = self.data.get(full_key)
-            if currentVal is not None:
-                log_value.log_type = currentVal.log_type
-                log_value.custom_type = currentVal.custom_type
-                if currentVal.custom_type.startswith("struct"):
+        if isinstance(val, list) and not val:
+            current_val = self.data.get(full_key)
+            if current_val is not None:
+                log_value.log_type = current_val.log_type
+                log_value.custom_type = current_val.custom_type
+                if current_val.custom_type.startswith("struct"):
                     log_value.value = b""
             else:
                 return
 
-        currentVal = self.data.get(full_key)
-        if currentVal is None:
-            self.data[full_key] = log_value
-        elif (
-            currentVal.log_type == log_value.log_type
-            and currentVal.custom_type == log_value.custom_type
+        current_val = self.data.get(full_key)
+        if current_val is None or (
+            current_val.log_type == log_value.log_type
+            and current_val.custom_type == log_value.custom_type
         ):
             self.data[full_key] = log_value
         else:
             print(f"Failed to insert {log_value.value}")
 
-    def get(self, key: str, defaultValue: Any) -> Any:
-        """
-        Gets a raw value from the table.
-
-        :param key: Entry key.
-        :param defaultValue: Fallback value if key does not exist.
-        :return: Retrieved value or fallback.
-        """
+    def get(self, key: str, default_value: Any) -> Any:
+        """Gets a raw value from the table."""
         if (log_value := self.data.get(self.prefix + key)) is not None:
             return log_value.value
-        return defaultValue
+        return default_value
 
-    def getRaw(self, key: str, defaultValue: bytes) -> bytes:
+    def get_raw(self, key: str, default_value: bytes) -> bytes:
         """Gets a `bytes` value from the table."""
         if (
             log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.Raw:
+        ) is not None and log_value.log_type == LogValue.LoggableType.RAW:
             return cast(bytes, log_value.value)
-        return defaultValue
+        return default_value
 
-    def getBoolean(self, key: str, defaultValue: bool) -> bool:
+    def get_boolean(self, key: str, default_value: bool) -> bool:
         """Gets a `bool` value from the table."""
         if (
             log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.Boolean:
+        ) is not None and log_value.log_type == LogValue.LoggableType.BOOLEAN:
             return cast(bool, log_value.value)
-        return defaultValue
+        return default_value
 
-    def getInteger(self, key: str, defaultValue: int) -> int:
+    def get_integer(self, key: str, default_value: int) -> int:
         """Gets an `int` value from the table."""
         if (
             log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.Integer:
+        ) is not None and log_value.log_type == LogValue.LoggableType.INTEGER:
             return cast(int, log_value.value)
-        return defaultValue
+        return default_value
 
-    def getFloat(self, key: str, defaultValue: float) -> float:
+    def get_float(self, key: str, default_value: float) -> float:
         """Gets a `float` value from the table."""
         if (
             log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.Float:
+        ) is not None and log_value.log_type == LogValue.LoggableType.FLOAT:
             return cast(float, log_value.value)
-        return defaultValue
+        return default_value
 
-    def getDouble(self, key: str, defaultValue: float) -> float:
+    def get_double(self, key: str, default_value: float) -> float:
         """Gets a double `float` value from the table."""
         if (
             log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.Double:
+        ) is not None and log_value.log_type == LogValue.LoggableType.DOUBLE:
             return cast(float, log_value.value)
-        return defaultValue
+        return default_value
 
-    def getString(self, key: str, defaultValue: str) -> str:
+    def get_string(self, key: str, default_value: str) -> str:
         """Gets a `str` value from the table."""
         if (
             log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.String:
+        ) is not None and log_value.log_type == LogValue.LoggableType.STRING:
             return cast(str, log_value.value)
-        return defaultValue
+        return default_value
 
-    def getBooleanArray(self, key: str, defaultValue: list[bool]) -> list[bool]:
+    def get_boolean_array(self, key: str, default_value: list[bool]) -> list[bool]:
         """Gets a `list[bool]` value from the table."""
         if (
             log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.BooleanArray:
+        ) is not None and log_value.log_type == LogValue.LoggableType.BOOLEAN_ARRAY:
             return cast(list[bool], log_value.value)
-        return defaultValue
+        return default_value
 
-    def getIntegerArray(self, key: str, defaultValue: list[int]) -> list[int]:
+    def get_integer_array(self, key: str, default_value: list[int]) -> list[int]:
         """Gets a `list[int]` value from the table."""
         if (
             log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.IntegerArray:
+        ) is not None and log_value.log_type == LogValue.LoggableType.INTEGER_ARRAY:
             return cast(list[int], log_value.value)
-        return defaultValue
+        return default_value
 
-    def getFloatArray(self, key: str, defaultValue: list[float]) -> list[float]:
+    def get_float_array(self, key: str, default_value: list[float]) -> list[float]:
         """Gets a `list[float]` value from the table."""
         if (
             log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.FloatArray:
+        ) is not None and log_value.log_type == LogValue.LoggableType.FLOAT_ARRAY:
             return cast(list[float], log_value.value)
-        return defaultValue
+        return default_value
 
-    def getDoubleArray(self, key: str, defaultValue: list[float]) -> list[float]:
+    def get_double_array(self, key: str, default_value: list[float]) -> list[float]:
         """Gets a double `list[float]` value from the table."""
         if (
             log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.DoubleArray:
+        ) is not None and log_value.log_type == LogValue.LoggableType.DOUBLE_ARRAY:
             return cast(list[float], log_value.value)
-        return defaultValue
+        return default_value
 
-    def getStringArray(self, key: str, defaultValue: list[str]) -> list[str]:
+    def get_string_array(self, key: str, default_value: list[str]) -> list[str]:
         """Gets a `list[str]` value from the table."""
         if (
             log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.StringArray:
+        ) is not None and log_value.log_type == LogValue.LoggableType.STRING_ARRAY:
             return cast(list[str], log_value.value)
-        return defaultValue
+        return default_value
 
-    def getAll(self, subtableOnly: bool = False) -> dict[str, LogValue]:
-        """
-        Returns all entries in the log table.
-
-        :param subtableOnly: If True, returns only entries under `self.prefix`.
-        :return: Dictionary mapping key strings to `LogValue` instances.
-        """
-        if not subtableOnly:
+    def get_all(self, subtable_only: bool = False) -> dict[str, LogValue]:
+        """Returns all entries in the table, optionally filtered by `self.prefix`."""
+        if not subtable_only:
             return self.data
         pref = self.prefix
         return {key: value for key, value in self.data.items() if key.startswith(pref)}
 
-    def getSubTable(self, subtablePrefix: str) -> "LogTable":
-        """
-        Creates a child `LogTable` sharing the underlying data dictionary with an extended prefix.
-
-        :param subtablePrefix: Subtable prefix string (e.g., `"DriverStation"`).
-        :return: New child `LogTable` instance.
-
-        Example:
-            >>> subtable = table.getSubTable("Drive")
-        """
-        subtable = LogTable(self._timestamp, self.prefix + subtablePrefix + "/")
+    def get_subtable(self, subtable_prefix: str) -> "LogTable":
+        """Creates a child `LogTable` sharing `self.data` with an extended prefix."""
+        subtable = LogTable(self._timestamp, self.prefix + subtable_prefix + "/")
         subtable.data = self.data
         subtable.depth = self.depth + 1
         return subtable
-
-
