@@ -38,29 +38,14 @@ class LoggedSystemStats:
         table.put(
             "BatteryVoltage", float(RobotController.get_battery_voltage()), unit="volts"
         )
-        table.put(
-            "InputVoltage", float(RobotController.get_input_voltage()), unit="volts"
-        )
-        table.put("3v3Voltage", float(RobotController.get_voltage_3v3()), unit="volts")
         table.put("3v3Current", float(RobotController.get_current_3v3()), unit="amps")
-        table.put("3v3Enabled", bool(RobotController.get_enabled_3v3()))
-        table.put("3v3FaultCount", int(RobotController.get_fault_count_3v3()))
         table.put(
             "CPU/Temperature", float(RobotController.get_cpu_temp()), unit="celsius"
         )
 
-        table.put("SerialNumber", RobotController.get_serial_number())
-        table.put("Comments", RobotController.get_comments())
         table.put("TeamNumber", RobotController.get_team_number())
-
-        epoch_valid = bool(RobotController.is_system_time_valid())
-        table.put("EpochTimeValid", epoch_valid)
-        table.put("SystemTimeValid", epoch_valid)
-
+        table.put("EpochTimeValid", bool(RobotController.is_system_time_valid()))
         table.put("Faults/Brownout", hal.get_browned_out()[0] != 0)
-        table.put("SystemActive", hal.get_system_active()[0] != 0)
-        table.put("RSLState", hal.get_rsl_state()[0] != 0)
-        table.put("CommsDisabledCount", hal.get_comms_disable_count()[0])
 
         table.put("Versions/WPILib", wpilib.version.version)
         table.put("Versions/PyKit", _PYKIT_VERSION)
