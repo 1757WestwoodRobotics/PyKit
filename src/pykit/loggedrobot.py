@@ -1,106 +1,131 @@
+import traceback
+from typing import Any
+
 import hal
 from wpilib import (
-    DSControlWord,
     IterativeRobotBase,
     RobotController,
+    RobotState,
     Watchdog,
 )
+import wpiutil.sync
 
 from pykit.logger import Logger
 
+DEFAULT_PERIOD_SECS = 0.02
+_DEFAULT_OVERRUN_MULTIPLIER = 4.0
 
-class LoggedRobot(IterativeRobotBase):
-    """
-    A robot base class that provides logging and replay functionality.
-    This class extends `IterativeRobotBase` and integrates with the `Logger`
-    to automatically handle the logging of robot data and periodic loops.
-    """
 
-    default_period = 0.02  # seconds
+class _LoggedLoopMixin:
+    """Shared nanosecond HAL notifier loop for `LoggedRobot` and `LoggedOpModeRobot`."""
 
-    def printOverrunMessage(self):
-        """Prints a message when the main loop overruns."""
+    use_timing: bool
+    _period_ns: int
+    _next_cycle_ns: int
+    _notifier: int
+    _watchdog: Watchdog | None
+
+    def _init_logged_loop(self, period: float, name: str) -> None:
+        self.use_timing = True
+        self._period_ns = int(period * 1_000_000_000)
+        self._next_cycle_ns = 0
+        self._notifier, status = hal.create_notifier()
+        if status != 0:
+            raise RuntimeError(f"Failed to create HAL notifier: status {status}")
+        hal.set_notifier_name(self._notifier, name)
+        self._watchdog = Watchdog(
+            period * _DEFAULT_OVERRUN_MULTIPLIER, self.print_overrun_message
+        )
+
+    def print_overrun_message(self) -> None:
+        """Prints a warning when loop execution exceeds the configured overrun timeout."""
         print("Loop overrun detected!")
 
-    def __init__(self):
-        """
-        Constructor for the LoggedRobot.
-        Initializes the robot, sets up the logger, and creates I/O objects.
-        """
-        IterativeRobotBase.__init__(self, LoggedRobot.default_period)
-        self.useTiming = True
+    def set_use_timing(self, use_timing: bool) -> None:
+        """Sets whether to wait for the periodic notifier or run as fast as possible."""
+        self.use_timing = use_timing
 
-        self._periodUs = int(self.getPeriod() * 1000000)
+    def set_loop_overrun_warning_timeout(self, timeout_secs: float) -> None:
+        """Sets the timeout before printing a loop overrun warning."""
+        if self._watchdog is not None:
+            self._watchdog.set_timeout(timeout_secs)
 
-        # Because in "robotpy test" this code starts at time 0
-        # and hal.waitForNotifierAlarm returns (current_time_or_stopped, status)
-        # with current_time_or_stopped assigned to 0 when hal.stopNotifier is called
-        # or when the the current time is 0, and hal.stopNotifier is signal to
-        # exit the infinite loop, the stop is prematurely detected at time 0.
-        # Force the program to wait until self._periodUs for the first periodic loop
-        # so that current_time_or_stopped will contain a non-zero current time and the
-        # infinite loop does not end prematurely.
-        self._nextCycleUs = 0 + self._periodUs
+    def get_loop_start_time(self) -> int:
+        """Returns the synchronized loop start timestamp in nanoseconds."""
+        return Logger.get_timestamp()
 
-        self.notifier = hal.initializeNotifier()[0]
-        self.watchdog = Watchdog(LoggedRobot.default_period, self.printOverrunMessage)
-        self.word = DSControlWord()
+    def end_competition(self) -> None:
+        """Destroys the HAL notifier, disables watchdog, and wakes any waiter."""
+        if getattr(self, "_watchdog", None) is not None:
+            assert self._watchdog is not None
+            self._watchdog.disable()
+            self._watchdog = None
+        if getattr(self, "_notifier", 0):
+            hal.destroy_notifier(self._notifier)
+            self._notifier = 0
 
-    def endCompetition(self) -> None:
-        """Called at the end of the competition to clean up resources."""
-        hal.stopNotifier(self.notifier)
-        hal.cleanNotifier(self.notifier)
+    def _run_competition_loop(self, robot: Any) -> None:
+        try:
+            init_start = RobotController.get_monotonic_time()
+            if robot.is_simulation():
+                robot.simulation_start()
+            init_end = RobotController.get_monotonic_time()
 
-    def startCompetition(self) -> None:
-        """
-        The main loop of the robot.
-        Handles timing, logging, and calling the periodic functions.
-        This method replaces the standard `IterativeRobotBase.startCompetition`
-        to inject logging and precise timing control.
-        """
-        self.robotInit()
+            Logger.periodic_after_user(init_end - init_start, 0)
+            print("********** Robot program startup complete **********")
+            RobotState.observe_user_program_starting()
 
-        if self.isSimulation():
-            self._simulationInit()
-
-        self.initEnd = RobotController.getFPGATime()
-        Logger.periodicAfterUser(self.initEnd, 0)
-        print("Robot startup complete!")
-        hal.observeUserProgramStarting()
-
-        Logger.startReciever()
-
-        while True:
-            # Wait for next cycle using HAL notifier for precise timing
-            if self.useTiming:
-                currentTime = RobotController.getFPGATime()
-                if self._nextCycleUs < currentTime:
-                    # Loop overrun detected - skip waiting and run immediately
-                    self._nextCycleUs = currentTime
-                else:
-                    hal.updateNotifierAlarm(self.notifier, int(self._nextCycleUs))
-
-                    currentTimeOrStopped, status = hal.waitForNotifierAlarm(
-                        self.notifier
-                    )
-                    if status != 0:
-                        raise RuntimeError(
-                            f"Error waiting for notifier alarm: status {status}"
+            while self._notifier:
+                if self.use_timing:
+                    current_ns = RobotController.get_monotonic_time()
+                    if self._next_cycle_ns < current_ns:
+                        self._next_cycle_ns = current_ns
+                    else:
+                        status = hal.set_notifier_alarm(
+                            self._notifier, self._next_cycle_ns, 0, True, True
                         )
-                    if currentTimeOrStopped == 0:
-                        break
-                self._nextCycleUs += self._periodUs
+                        if status != 0:
+                            raise RuntimeError(
+                                f"Error setting notifier alarm: status {status}"
+                            )
+                        if not wpiutil.sync.wait_for_object(self._notifier):
+                            break
+                    self._next_cycle_ns += self._period_ns
 
-            # Run logger pre-user code (load inputs from log or sensors)
-            periodicBeforeStart = RobotController.getFPGATime()
-            Logger.periodicBeforeUser()
+                if not self._notifier:
+                    break
 
-            # Execute user periodic code and measure timing
-            userCodeStart = RobotController.getFPGATime()
-            self._loopFunc()
-            userCodeEnd = RobotController.getFPGATime()
+                periodic_before_start = RobotController.get_monotonic_time()
+                Logger.periodic_before_user()
 
-            # Run logger post-user code (save outputs to log)
-            Logger.periodicAfterUser(
-                userCodeEnd - userCodeStart, userCodeStart - periodicBeforeStart
-            )
+                user_start = RobotController.get_monotonic_time()
+                if self._watchdog is not None:
+                    self._watchdog.reset()
+                robot._loop_func()
+                user_end = RobotController.get_monotonic_time()
+                if self._watchdog is not None and self._watchdog.is_expired():
+                    self._watchdog.print_epochs()
+
+                Logger.periodic_after_user(
+                    user_end - user_start, user_start - periodic_before_start
+                )
+        except Exception:
+            Logger.periodic_after_user(0, 0, traceback.format_exc())
+            raise
+        finally:
+            Logger.end()
+
+
+class LoggedRobot(_LoggedLoopMixin, IterativeRobotBase):
+    """Base robot class replacing `TimedRobot` with deterministic nanosecond logging."""
+
+    default_period = DEFAULT_PERIOD_SECS
+    _pykit_robot_prefix = "LoggedRobot"
+
+    def __init__(self, period: float = DEFAULT_PERIOD_SECS) -> None:
+        IterativeRobotBase.__init__(self, period)
+        self._init_logged_loop(period, "LoggedRobot")
+
+    def start_competition(self) -> None:
+        """Runs the synchronized logging + user periodic loop."""
+        self._run_competition_loop(self)

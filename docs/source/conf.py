@@ -11,9 +11,9 @@ import sys
 
 project = "PyKit"
 # pylint: disable=redefined-builtin
-copyright = "2025, Westwood Robotics"
+copyright = "2025-2026, Westwood Robotics"
 author = "Westwood Robotics"
-release = "0.2.0"
+release = "2027.0.0a8.post1"
 
 sys.path.insert(0, os.path.abspath("../../src"))
 

@@ -1,330 +1,353 @@
+import datetime
+from enum import Enum
 import os
 import random
-import datetime
 from tempfile import gettempdir
+from typing import Any, Optional
 
-from typing import TYPE_CHECKING
+from wpilib import MatchType, RobotBase, RobotController
+import wpilog
+from wpiutil import Alert
 
-from hal import MatchType
-from wpilib import RobotBase, RobotController
-from wpiutil import DataLogWriter
-from pykit.logdatareciever import LogDataReciever
+from pykit.logdatareceiver import LogDataReceiver
 from pykit.logger import Logger
 from pykit.logtable import LogTable
 from pykit.logvalue import LogValue
 from pykit.wpilog import wpilogconstants
+from pykit.wpilog.usbdriveutil import USBDriveUtil
 
-if TYPE_CHECKING:
-    from wpiutil.log import DataLog
+_ASCOPE_FILENAME = "ascope-log-path.txt"
+_SENTINEL = object()
+_TIMESTAMP_UPDATE_DELAY_NS = 5_000_000_000
+_MOUNT_CHECK_PERIOD_NS = 250_000_000
+_MOUNT_TIMEOUT_NS = 15_000_000_000
 
 
-ASCOPE_FILENAME = "ascope-log-path.txt"
+class AdvantageScopeOpenBehavior(Enum):
+    """Controls when simulation sends the finished log path to AdvantageScope."""
+
+    AUTO = 1
+    ALWAYS = 2
+    NEVER = 3
 
 
-class WPILOGWriter(LogDataReciever):
-    """
-    A data receiver that writes log data to a `.wpilog` file.
+class WPILOGWriter(LogDataReceiver):
+    """Writes log frames to an uncompressed `.wpilog` file using native `wpilog.DataLogWriter`."""
 
-    This class handles the creation and writing of log files in the standard
-    WPILib format, including automatic file naming and handling of data types.
-    """
+    default_path_robot: str = "/U/logs"
+    default_path_sim: str = "pyLogs"
 
-    log: "DataLog"
-    defaultPathRio: str = "/U/logs"
-    defaultPathSim: str = "pyLogs"
+    _failed_alert = Alert(
+        "AdvantageKit",
+        "wpilog-failed",
+        "Failed to start WPILOG logging, no data will be saved.",
+        Alert.Level.MEDIUM,
+    )
 
-    folder: str
-    filename: str
-    randomIdentifier: str
-    dsAttachedTime: int = 0
-    autoRename: bool
-    logDate: datetime.datetime | None
-    logMatchText: str
+    def __init__(
+        self, path: Optional[str] = None, filename: Optional[str] = None
+    ) -> None:
+        self.random_identifier = f"{random.randint(0, 0xFFFF):04X}"
+        self._open_behavior = AdvantageScopeOpenBehavior.AUTO
 
-    isOpen: bool = False
-    lastTable: LogTable
-    timestampId: int
-    entryIds: dict[str, int]
-    entryTypes: dict[str, LogValue.LoggableType]
-    entryUnits: dict[str, str]
-
-    def __init__(self, filename: str | None = None, path: str | None = None) -> None:
-        """
-        Initializes the WPILOGWriter.
-
-        :param filename: The path to the `.wpilog` file. If None, a default path is used,
-                         and the file is named with a random identifier.
-        :param path: The directory to save the log file. If None, a default path is used based
-                         on whether it's running in simulation or on the robot.
-
-        in the event that both a filename and a path are provided, the combination of the path and
-        the filename will be used in determining the location of where to put the log file
-        """
-        actualPath = (
-            (self.defaultPathSim if RobotBase.isSimulation() else self.defaultPathRio)
-            if path is None
-            else path
-        )
-
-        self.randomIdentifier = f"{random.randint(0, 0xFFFF):04X}"
-
-        if path is None:
-            self.folder = os.path.abspath(
-                os.path.dirname(filename) if filename is not None else actualPath
-            )
+        if path is not None and path.endswith(".wpilog") and filename is None:
+            norm_path = USBDriveUtil.normalize_usb_path(path)
+            self.folder = os.path.abspath(os.path.dirname(norm_path) or ".")
+            self.filename = os.path.basename(norm_path)
+            self.auto_rename = False
         else:
-            # need to combine if both are specified
-            self.folder = os.path.abspath(
-                os.path.join(actualPath, os.path.dirname(filename))
-                if filename is not None
-                else actualPath
+            base_dir = (
+                (
+                    self.default_path_sim
+                    if RobotBase.is_simulation()
+                    else self.default_path_robot
+                )
+                if path is None
+                else USBDriveUtil.normalize_usb_path(path)
             )
+            if filename is not None:
+                self.folder = os.path.abspath(
+                    os.path.join(base_dir, os.path.dirname(filename))
+                )
+                self.filename = os.path.basename(filename)
+                self.auto_rename = False
+            else:
+                self.folder = os.path.abspath(base_dir)
+                self.filename = f"pykit_{self.random_identifier}.wpilog"
+                self.auto_rename = True
 
-        self.filename = (
-            os.path.basename(filename)
-            if filename is not None
-            else f"pykit_{self.randomIdentifier}.wpilog"
-        )
-        self.autoRename = filename is None
+        self._usb_prefix = USBDriveUtil.get_usb_drive_prefix(self.folder)
+        self.is_open = False
+        self._waiting_for_mount = False
+        self._mount_wait_start_ns = 0
+        self._last_mount_check_ns = 0
+        self._file_fault = False
+        self._ds_attached_ns: Optional[int] = None
+        self._log_date: Optional[datetime.datetime] = None
+        self._log_match_text = ""
+        self.entry_ids: dict[str, int] = {}
+        self.entry_types: dict[str, LogValue.LoggableType] = {}
+        self.entry_units: dict[str, str] = {}
+        self.last_values: dict[str, Any] = {}
+        self._append_dispatch: tuple[Any, ...] = ()
 
-    def start(self) -> None:
-        """
-        Initializes the writer by creating the log file and preparing to write data.
-        """
-        # Create folder if necessary
+    def with_advantage_scope_open_behavior(
+        self, behavior: AdvantageScopeOpenBehavior
+    ) -> "WPILOGWriter":
+        """Configures AdvantageScope auto-open behavior on simulation exit."""
+        self._open_behavior = behavior
+        return self
+
+    def get_file_fault(self) -> bool:
+        """Returns True if opening/mounting the output log failed."""
+        return self._file_fault
+
+    def _open_log_file(self) -> None:
         if not os.path.exists(self.folder):
             try:
-                os.makedirs(self.folder)
-            except PermissionError as e:
-                print(f"[WPILogWriter] Failed to create log folder! ({e})")
+                os.makedirs(self.folder, exist_ok=True)
+            except OSError as e:
+                print(f"[WPILOGWriter] Failed to create log folder! ({e})")
+                self._waiting_for_mount = False
+                self._file_fault = True
+                self._failed_alert.set(True)
                 return
 
-        # Initialize the WPILOG file
-        fullPath = os.path.join(self.folder, self.filename)
-        print(f"[WPILogWriter] Creating WPILOG file at {fullPath}")
-        if os.path.exists(fullPath):
-            print("[WPILogWriter] File exists, overwriting")
-            os.remove(fullPath)
+        full_path = os.path.join(self.folder, self.filename)
+        print(f"[WPILOGWriter] Creating WPILOG file at {full_path}")
+        if os.path.exists(full_path):
+            os.remove(full_path)
+
         try:
-            self.log = DataLogWriter(fullPath, wpilogconstants.extraHeader)
-        except PermissionError as e:
-            print(f"[WPILogWriter] Failed to open WPILOG file! ({e})")
+            self.log = wpilog.DataLogWriter(full_path, wpilogconstants.extra_header)
+        except (OSError, RuntimeError) as e:
+            print(f"[WPILOGWriter] Failed to open WPILOG file! ({e})")
+            self._waiting_for_mount = False
+            self._file_fault = True
+            self._failed_alert.set(True)
             return
 
-        self.isOpen = True
-        self.timestampId = self.log.start(
-            self.timestampKey,
-            LogValue.LoggableType.Integer.getWPILOGType(),
-            wpilogconstants.entryMetadata,
+        self.is_open = True
+        self._waiting_for_mount = False
+        self._file_fault = False
+        self._failed_alert.set(False)
+        self.timestamp_id = self.log.start(
+            self.timestamp_key,
+            LogValue.LoggableType.INTEGER.get_wpilog_type(),
+            wpilogconstants.entry_metadata_units.replace("$UNITSTR", "nanoseconds"),
             0,
         )
-        self.lastTable = LogTable(0)
-
-        self.entryIds: dict[str, int] = {}
-        self.entryTypes: dict[str, LogValue.LoggableType] = {}
-        self.entryUnits: dict[str, str] = {}
-        self.logDate = None
-        self.logMatchText = ""
-
-    def end(self) -> None:
-        """
-        Closes the log file and performs cleanup.
-        In simulation, it can also trigger AdvantageScope to open the log.
-        """
-        print("[WPILogWriter] Shutting down")
-        self.log.flush()
-        self.log.stop()
-
-        if RobotBase.isSimulation() and Logger.isReplay():
-            # open ascope
-            fullpath = os.path.join(gettempdir(), ASCOPE_FILENAME)
-            if not os.path.exists(gettempdir()):
-                return
-            fullLogPath = os.path.abspath(os.path.join(self.folder, self.filename))
-            print(f"Sending {fullLogPath} to AScope")
-            with open(fullpath, "w", encoding="utf-8") as f:
-                f.write(fullLogPath)
-
-        # DataLogManager.stop()
-
-    def putTable(self, table: LogTable) -> None:
-        """
-        Writes a `LogTable` to the `.wpilog` file.
-
-        This method handles automatic file renaming, writing timestamp and data entries,
-        and ensures that data is only written when it changes.
-
-        :param table: The `LogTable` to write.
-        """
-        if not self.isOpen:
-            return
-        if self.autoRename:
-            # Auto-rename log file based on timestamp and match info
-            if self.logDate is None:
-                if (
-                    table.get("DriverStation/DSAttached", False)
-                    and table.get("SystemStats/SystemTimeValid", False)
-                ) or RobotBase.isSimulation():
-                    if self.dsAttachedTime == 0:
-                        self.dsAttachedTime = RobotController.getFPGATime() / 1e6
-                    elif (
-                        RobotController.getFPGATime() / 1e6 - self.dsAttachedTime
-                    ) > 5 or RobotBase.isSimulation():
-                        self.logDate = datetime.datetime.now()
-                else:
-                    self.dsAttachedTime = 0
-
-                matchType: MatchType
-                match table.get("DriverStation/MatchType", 0):
-                    case 1:
-                        matchType = MatchType.practice
-                    case 2:
-                        matchType = MatchType.qualification
-                    case 3:
-                        matchType = MatchType.elimination
-                    case _:
-                        matchType = MatchType.none
-
-                # Build match text prefix (p/q/e + match number)
-                if self.logMatchText == "" and matchType != MatchType.none:
-                    match matchType:
-                        case MatchType.practice:
-                            self.logMatchText = "p"
-                        case MatchType.qualification:
-                            self.logMatchText = "q"
-                        case MatchType.elimination:
-                            self.logMatchText = "e"
-                        case _:
-                            self.logMatchText = "u"
-                    self.logMatchText += str(table.get("DriverStation/MatchNumber", 0))
-
-                # Generate new filename with timestamp, event, and match info
-                filename = "pykit_"
-                if self.logDate is not None:
-                    filename += self.logDate.strftime("%Y%m%d_%H%M%S")
-                else:
-                    filename += self.randomIdentifier
-                eventName = (
-                    table.get("DriverStation/EventName", "").lower().replace(" ", "_")
-                )
-                if eventName != "":
-                    filename += f"_{eventName}"
-                if self.logMatchText != "":
-                    filename += f"_{self.logMatchText}"
-                filename += ".wpilog"
-                if self.filename != filename:
-                    # Rename log file by closing current and opening new
-                    print(f"[WPILogWriter] Renaming log to {filename}")
-                    fullPath = os.path.join(self.folder, self.filename)
-                    os.rename(fullPath, os.path.join(self.folder, filename))
-
-                    self.filename = filename
-
-        # Write timestamp entry
-        self.log.appendInteger(
-            self.timestampId, table.getTimestamp(), table.getTimestamp()
+        self._append_dispatch = (
+            None,
+            self.log.append_raw,
+            self.log.append_boolean,
+            self.log.append_integer,
+            self.log.append_float,
+            self.log.append_double,
+            self.log.append_string,
+            self.log.append_boolean_array,
+            self.log.append_integer_array,
+            self.log.append_float_array,
+            self.log.append_double_array,
+            self.log.append_string_array,
         )
 
-        # Get current and previous data for change detection
-        newMap = table.getAll()
-        oldMap = self.lastTable.getAll()
+    def start(self) -> None:
+        """Prepares internal state and opens the `.wpilog` file or waits for USB mount."""
+        self.entry_ids = {}
+        self.entry_types = {}
+        self.entry_units = {}
+        self.last_values = {}
+        self._log_date = None
+        self._log_match_text = ""
+        self._ds_attached_ns = None
+        self._file_fault = False
 
-        # Write changed entries to log
-        for key, newValue in newMap.items():
-            fieldType = newValue.log_type
-            fieldUnit = newValue.unit
-            appendData = False
+        if self._usb_prefix is not None and not USBDriveUtil.is_usb_mounted(
+            self._usb_prefix
+        ):
+            self._waiting_for_mount = True
+            self._mount_wait_start_ns = RobotController.get_monotonic_time()
+            self._last_mount_check_ns = 0
+            print(
+                f'[WPILOGWriter] Waiting for USB drive to mount before opening "{self.folder}"...'
+            )
+        else:
+            self._open_log_file()
 
-            # Register new field or detect changes
-            if key not in self.entryIds:
-                # New field - create entry in log
-                entryId = self.log.start(
-                    key,
-                    newValue.getWPILOGType(),
-                    (
-                        wpilogconstants.entryMetadata
-                        if fieldUnit is None
-                        else wpilogconstants.entryMetadataUnits.replace(
-                            "$UNITSTR", fieldUnit
-                        )
-                    ),
-                    table.getTimestamp(),
-                )
-                self.entryIds[key] = entryId
-                self.entryTypes[key] = newValue.log_type
-                if fieldUnit is not None:
-                    self.entryUnits[key] = fieldUnit
+    def end(self) -> None:
+        """Flushes buffered records, closes the `.wpilog` file, and notifies AdvantageScope."""
+        self._waiting_for_mount = False
+        self.close()
 
-                appendData = True
-            elif newValue != oldMap.get(key):
-                # Existing field changed - log new value
-                appendData = True
+        if not RobotBase.is_simulation() or (
+            self._open_behavior == AdvantageScopeOpenBehavior.NEVER
+        ):
+            return
 
-            # Detect and warn about type changes
-            elif newValue.log_type != self.entryTypes[key]:
-                print(
-                    f"[WPILOGWriter] Type of {key} changed from "
-                    f"{self.entryTypes[key]} to {newValue.log_type}, skipping log"
-                )
-                continue
+        if (
+            self._open_behavior == AdvantageScopeOpenBehavior.AUTO
+            and not Logger.is_replay()
+        ):
+            return
 
-            if appendData:
-                entryId = self.entryIds[key]
-                # check if unit changed
-                if fieldUnit is not None and self.entryUnits.get(key) != fieldUnit:
-                    self.log.setMetadata(
-                        entryId,
-                        wpilogconstants.entryMetadataUnits.replace(
-                            "$UNITSTR", fieldUnit
-                        ),
-                        table.getTimestamp(),
+        tmp_dir = gettempdir()
+        if not os.path.exists(tmp_dir):
+            return
+        full_path = os.path.join(tmp_dir, _ASCOPE_FILENAME)
+        full_log_path = os.path.abspath(os.path.join(self.folder, self.filename))
+        with open(full_path, "w", encoding="utf-8") as f:
+            f.write(full_log_path)
+
+    def _update_auto_rename(self, table: LogTable) -> None:
+        if self._log_date is None:
+            epoch_valid = table.get("SystemStats/EpochTimeValid", False) or table.get(
+                "SystemStats/SystemTimeValid", False
+            )
+            if (table.get("DriverStation/DSAttached", False) and epoch_valid) or (
+                RobotBase.is_simulation()
+            ):
+                now_ns = RobotController.get_monotonic_time()
+                if self._ds_attached_ns is None:
+                    self._ds_attached_ns = now_ns
+                elif (now_ns - self._ds_attached_ns) > _TIMESTAMP_UPDATE_DELAY_NS or (
+                    RobotBase.is_simulation()
+                ):
+                    self._log_date = datetime.datetime.now()
+            else:
+                self._ds_attached_ns = None
+
+        match table.get("DriverStation/MatchType", 0):
+            case 1:
+                match_type = MatchType.PRACTICE
+            case 2:
+                match_type = MatchType.QUALIFICATION
+            case 3:
+                match_type = MatchType.ELIMINATION
+            case _:
+                match_type = MatchType.NONE
+
+        if self._log_match_text == "" and match_type != MatchType.NONE:
+            prefix_map = {
+                MatchType.PRACTICE: "p",
+                MatchType.QUALIFICATION: "q",
+                MatchType.ELIMINATION: "e",
+            }
+            self._log_match_text = prefix_map.get(match_type, "u") + str(
+                table.get("DriverStation/MatchNumber", 0)
+            )
+
+        filename = "pykit_"
+        if self._log_date is not None:
+            filename += self._log_date.strftime("%Y%m%d_%H%M%S")
+        else:
+            filename += self.random_identifier
+        event_name = table.get("DriverStation/EventName", "").lower().replace(" ", "_")
+        if event_name:
+            filename += f"_{event_name}"
+        if self._log_match_text:
+            filename += f"_{self._log_match_text}"
+        filename += ".wpilog"
+
+        if self.filename != filename and self.is_open:
+            old_path = os.path.join(self.folder, self.filename)
+            new_path = os.path.join(self.folder, filename)
+            try:
+                os.rename(old_path, new_path)
+                self.filename = filename
+            except OSError:
+                pass
+
+    def put_table(self, table: LogTable) -> None:
+        """Serializes changed entries from `table` into the `.wpilog` file."""
+        if self._waiting_for_mount:
+            now_ns = RobotController.get_monotonic_time()
+            if (now_ns - self._last_mount_check_ns) > _MOUNT_CHECK_PERIOD_NS:
+                self._last_mount_check_ns = now_ns
+                if self._usb_prefix is not None and USBDriveUtil.is_usb_mounted(
+                    self._usb_prefix
+                ):
+                    self._open_log_file()
+                elif (now_ns - self._mount_wait_start_ns) > _MOUNT_TIMEOUT_NS:
+                    self._waiting_for_mount = False
+                    self._file_fault = True
+                    self._failed_alert.set(True)
+                    print(
+                        f'[WPILOGWriter] Timed out waiting for USB drive at "{self.folder}", no data will be saved.'
                     )
-                    self.entryUnits[key] = fieldUnit
-                match fieldType:
-                    case LogValue.LoggableType.Raw:
-                        self.log.appendRaw(
-                            entryId, newValue.value, table.getTimestamp()
+                    return
+
+        if not self.is_open:
+            return
+
+        if self.auto_rename:
+            self._update_auto_rename(table)
+
+        timestamp = table.get_timestamp()
+        self.log.append_integer(self.timestamp_id, timestamp, timestamp)
+
+        entry_ids = self.entry_ids
+        entry_types = self.entry_types
+        entry_units = self.entry_units
+        last_values = self.last_values
+        dispatch = self._append_dispatch
+
+        for key, new_value in table.data.items():
+            val = new_value.value
+            field_type = new_value.log_type
+
+            if key not in entry_ids:
+                field_unit = new_value.unit
+                metadata = (
+                    wpilogconstants.entry_metadata
+                    if field_unit is None
+                    else wpilogconstants.entry_metadata_units.replace(
+                        "$UNITSTR", field_unit
+                    )
+                )
+                entry_id = self.log.start(
+                    key,
+                    new_value.get_wpilog_type(),
+                    metadata,
+                    timestamp,
+                )
+                entry_ids[key] = entry_id
+                entry_types[key] = field_type
+                if field_unit is not None:
+                    entry_units[key] = field_unit
+
+                last_values[key] = val
+                dispatch[field_type.value](entry_id, val, timestamp)
+            else:
+                old_val = last_values.get(key, _SENTINEL)
+                if val != old_val:
+                    if field_type != entry_types[key]:
+                        print(
+                            f"[WPILOGWriter] Type of {key} changed from "
+                            f"{entry_types[key]} to {field_type}, skipping log"
                         )
-                    case LogValue.LoggableType.Boolean:
-                        self.log.appendBoolean(
-                            entryId, newValue.value, table.getTimestamp()
+                        continue
+
+                    entry_id = entry_ids[key]
+                    field_unit = new_value.unit
+                    if field_unit is not None and entry_units.get(key) != field_unit:
+                        self.log.set_metadata(
+                            entry_id,
+                            wpilogconstants.entry_metadata_units.replace(
+                                "$UNITSTR", field_unit
+                            ),
+                            timestamp,
                         )
-                    case LogValue.LoggableType.Integer:
-                        self.log.appendInteger(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.Float:
-                        self.log.appendFloat(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.Double:
-                        self.log.appendDouble(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.String:
-                        self.log.appendString(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.BooleanArray:
-                        self.log.appendBooleanArray(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.IntegerArray:
-                        self.log.appendIntegerArray(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.FloatArray:
-                        self.log.appendFloatArray(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.DoubleArray:
-                        self.log.appendDoubleArray(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
-                    case LogValue.LoggableType.StringArray:
-                        self.log.appendStringArray(
-                            entryId, newValue.value, table.getTimestamp()
-                        )
+                        entry_units[key] = field_unit
+
+                    last_values[key] = val
+                    dispatch[field_type.value](entry_id, val, timestamp)
 
         self.log.flush()
-        self.lastTable = table
+
+    def close(self) -> None:
+        """Flushes and closes the underlying `wpilog.DataLogWriter`."""
+        if self.is_open:
+            self.log.flush()
+            self.log.stop()
+            self.is_open = False

@@ -19,6 +19,14 @@ Subpackages
 Submodules
 ----------
 
+pykit.alertlogger module
+------------------------
+
+.. automodule:: pykit.alertlogger
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 pykit.autolog module
 --------------------
 
@@ -26,11 +34,20 @@ pykit.autolog module
    :members:
    :show-inheritance:
    :undoc-members:
+   :no-index:
 
-pykit.logdatareciever module
+pykit.logdatareceiver module
 ----------------------------
 
-.. automodule:: pykit.logdatareciever
+.. automodule:: pykit.logdatareceiver
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+pykit.loggedopmoderobot module
+------------------------------
+
+.. automodule:: pykit.loggedopmoderobot
    :members:
    :show-inheritance:
    :undoc-members:
@@ -71,6 +88,22 @@ pykit.logvalue module
 ---------------------
 
 .. automodule:: pykit.logvalue
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+pykit.radiologger module
+------------------------
+
+.. automodule:: pykit.radiologger
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+pykit.receiverthread module
+---------------------------
+
+.. automodule:: pykit.receiverthread
    :members:
    :show-inheritance:
    :undoc-members:
