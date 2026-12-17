@@ -1,66 +1,79 @@
-from wpilib import PowerDistribution
+from wpilib import CANPort, PowerDistribution
 
 from pykit.logtable import LogTable
 
 
+def _encode_faults(faults: object, num_channels: int) -> int:
+    mask = 0
+    if getattr(faults, "brownout", False):
+        mask |= 1 << 0
+    if getattr(faults, "can_warning", False):
+        mask |= 1 << 1
+    if getattr(faults, "hardware_fault", False):
+        mask |= 1 << 2
+    get_breaker = getattr(faults, "get_breaker_fault", None)
+    if get_breaker is not None:
+        for ch in range(num_channels):
+            if get_breaker(ch):
+                mask |= 1 << (3 + ch)
+    return mask
+
+
 class LoggedPowerDistribution:
+    """Manages logging power distribution telemetry on SystemCore."""
 
-    moduleId: int
-    moduleType: PowerDistribution.ModuleType
-    distribution: "PowerDistribution | None" = None
-
+    bus_id: CANPort
+    module_id: int | None
+    module_type: PowerDistribution.ModuleType | None
+    distribution: PowerDistribution | None = None
     instance: "LoggedPowerDistribution | None" = None
 
     def __init__(
         self,
-        moduleId: int = 1,
-        moduleType: PowerDistribution.ModuleType = PowerDistribution.ModuleType.kRev,
+        bus_id: CANPort = CANPort.CAN_S0,
+        module_id: int | None = None,
+        module_type: PowerDistribution.ModuleType | None = None,
     ) -> None:
-        """
-        Creates a logged power distribution instance.
-
-        :param moduleId: The ID of the power distribution module.
-        :param moduleType: The type of the power distribution module.
-        """
-        self.moduleId = moduleId
-        self.moduleType = moduleType
+        self.bus_id = bus_id
+        self.module_id = module_id
+        self.module_type = module_type
 
         try:
-            self.distribution = PowerDistribution(self.moduleId, self.moduleType)
-        except Exception as e:
-            print(f"[LoggedPowerDistribution] Could not initialize PowerDistribution: {e}")
+            if module_id is None or module_type is None:
+                self.distribution = PowerDistribution(bus_id)
+            else:
+                self.distribution = PowerDistribution(bus_id, module_id, module_type)
+        except (RuntimeError, OSError, ValueError) as e:
+            print(
+                f"[LoggedPowerDistribution] Could not initialize PowerDistribution: {e}"
+            )
             self.distribution = None
 
         LoggedPowerDistribution.instance = self
 
     @classmethod
-    def getInstance(
-        cls,
-    ) -> "LoggedPowerDistribution | None":
-        """
-        Gets the singleton instance of the logged power distribution, if configured.
-
-        :return: The singleton instance or None if not initialized or unavailable.
-        """
+    def get_instance(cls) -> "LoggedPowerDistribution | None":
+        """Returns the singleton instance if configured."""
         return cls.instance
 
-    def saveToTable(self, table: LogTable) -> None:
+    def save_to_table(self, table: LogTable) -> None:
+        """Logs power distribution voltages, currents, energy, and faults into `table`."""
         if self.distribution is None:
             return
 
         try:
-            table.put("Voltage", self.distribution.getVoltage())
-            table.put("TotalCurrent", self.distribution.getTotalCurrent())
-            table.put("TotalPower", self.distribution.getTotalPower())
-            table.put("TotalEnergy", self.distribution.getTotalEnergy())
-            table.put("Temperature", self.distribution.getTemperature())
-
-            channelCurrents = []
-            for channel in range(self.distribution.getNumChannels()):
-                channelCurrents.append(self.distribution.getCurrent(channel))
-
-            table.put("ChannelCurrentsList", channelCurrents)
-            table.put("ChannelCurrentsTotal", sum(channelCurrents))
-        except Exception as e:
-            # Handle CAN bus timeouts/missing device gracefully without crashing loop
+            dist = self.distribution
+            num_channels = dist.get_num_channels()
+            table.put("Temperature", dist.get_temperature())
+            table.put("Voltage", dist.get_voltage())
+            table.put("ChannelCurrent", dist.get_all_currents())
+            table.put("TotalCurrent", dist.get_total_current())
+            table.put("TotalPower", dist.get_total_power())
+            table.put("TotalEnergy", dist.get_total_energy())
+            table.put("ChannelCount", num_channels)
+            table.put("Faults", _encode_faults(dist.get_faults(), num_channels))
+            table.put(
+                "StickyFaults", _encode_faults(dist.get_sticky_faults(), num_channels)
+            )
+        except (RuntimeError, OSError):
             pass
