@@ -1,0 +1,99 @@
+import fcntl
+import socket
+import struct
+import threading
+import urllib.error
+import urllib.request
+
+from wpilib import Notifier, RobotBase
+
+from pykit.logtable import LogTable
+
+
+def _get_status_url() -> str | None:
+    """Resolves the VH-109 radio status URL from a 10.x.y.* interface without team config."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            for _, iface_name in socket.if_nameindex():
+                if iface_name == "lo":
+                    continue
+                try:
+                    packed = fcntl.ioctl(
+                        sock.fileno(),
+                        0x8915,  # SIOCGIFADDR
+                        struct.pack("256s", iface_name[:15].encode("utf-8")),
+                    )
+                    ip_bytes = packed[20:24]
+                except OSError:
+                    continue
+                b0, b1, b2, _ = ip_bytes
+                if b0 == 10 and b2 < 100 and (b1 > 0 or b2 > 0):
+                    team_number = b1 * 100 + b2
+                    return (
+                        f"http://10.{team_number // 100}.{team_number % 100}.1/status"
+                    )
+        finally:
+            sock.close()
+    except OSError:
+        pass
+    return None
+
+
+class RadioLogger:
+    """Periodically polls the robot radio status endpoint on real hardware."""
+
+    _request_period_secs: float = 5.0
+    _timeout_secs: float = 0.5
+
+    _notifier: Notifier | None = None
+    _status_url: str | None = None
+    _lock = threading.Lock()
+    _is_connected: bool = False
+    _status_json: str = ""
+
+    @classmethod
+    def _poll(cls) -> None:
+        if cls._status_url is None:
+            cls._status_url = _get_status_url()
+        if cls._status_url is None:
+            return
+
+        response_str = ""
+        try:
+            with urllib.request.urlopen(
+                cls._status_url, timeout=cls._timeout_secs
+            ) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                response_str = "".join(raw.split())
+        except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+            pass
+
+        with cls._lock:
+            cls._is_connected = len(response_str) > 0
+            cls._status_json = response_str
+
+    @classmethod
+    def start(cls) -> None:
+        """Starts the 5s background notifier polling radio status."""
+        if cls._notifier is None:
+            cls._notifier = Notifier(cls._poll)
+            cls._notifier.set_name("PyKit_RadioLogger")
+            cls._notifier.start_periodic(cls._request_period_secs)
+
+    @classmethod
+    def end(cls) -> None:
+        """Stops the radio polling notifier if running."""
+        if cls._notifier is not None:
+            cls._notifier.stop()
+            cls._notifier = None
+
+    @classmethod
+    def periodic(cls, table: LogTable) -> None:
+        """Records latest radio connectivity and JSON status into `table`."""
+        if cls._notifier is None and RobotBase.is_real():
+            cls.start()
+
+        with cls._lock:
+            table.put("Connected", cls._is_connected)
+            table.put("Status", cls._status_json, type_str="json")

@@ -1,63 +1,68 @@
-from ntcore import NetworkTableInstance, StringArraySubscriber
+from wpilib.simulation import AlertSim
+from wpiutil import Alert
 
 from pykit.logtable import LogTable
 
+_HIGH = Alert.Level.HIGH
+_MEDIUM = Alert.Level.MEDIUM
+_LOW = Alert.Level.LOW
+
+
+class _GroupKeys:
+    __slots__ = ("table", "type_key", "errors_key", "warnings_key", "infos_key")
+
+    def __init__(self, table: str) -> None:
+        self.table = table
+        self.type_key = f"{table}/.type"
+        self.errors_key = f"{table}/errors"
+        self.warnings_key = f"{table}/warnings"
+        self.infos_key = f"{table}/infos"
+
 
 class AlertLogger:
-    """
-    Monitors NetworkTables for robot alerts (errors, warnings, and info messages) and records them to the log.
+    """Logs active WPILib `Alert` entries into output tables matching AdvantageKit v27."""
 
-    Example:
-        >>> AlertLogger.registerGroup("Drive")
-        >>> AlertLogger.registerGroup("Vision")
-    """
-
-    groups: list[str] = []
-    errorSubscribers: dict[str, StringArraySubscriber] = {}
-    warningSubscribers: dict[str, StringArraySubscriber] = {}
-    infoSubscribers: dict[str, StringArraySubscriber] = {}
+    _group_keys_cache: dict[str, _GroupKeys] = {}
+    _last_payload: dict[
+        str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]
+    ] = {}
 
     @classmethod
-    def periodic(cls, outputTable: LogTable) -> None:
-        """
-        Periodically queries NetworkTables alert topics and outputs active alerts to the log table.
-
-        :param outputTable: The target `LogTable` instance to write alert entries to.
-        """
-        for group in cls.groups:
-            outputTable.put(f"{group}/.type", "Alerts")
-            if group not in cls.errorSubscribers:
-                cls.errorSubscribers[group] = (
-                    NetworkTableInstance.getDefault()
-                    .getStringArrayTopic(f"/SmartDashboard/{group}/errors")
-                    .subscribe([])
-                )
-            if group not in cls.warningSubscribers:
-                cls.warningSubscribers[group] = (
-                    NetworkTableInstance.getDefault()
-                    .getStringArrayTopic(f"/SmartDashboard/{group}/warnings")
-                    .subscribe([])
-                )
-            if group not in cls.infoSubscribers:
-                cls.infoSubscribers[group] = (
-                    NetworkTableInstance.getDefault()
-                    .getStringArrayTopic(f"/SmartDashboard/{group}/info")
-                    .subscribe([])
-                )
-            outputTable.put(f"{group}/errors", cls.errorSubscribers[group].get())
-            outputTable.put(f"{group}/warnings", cls.warningSubscribers[group].get())
-            outputTable.put(f"{group}/info", cls.infoSubscribers[group].get())
+    def reset(cls) -> None:
+        """Clears cached alert group keys and payloads (used between test runs)."""
+        cls._group_keys_cache.clear()
+        cls._last_payload.clear()
 
     @classmethod
-    def registerGroup(cls, group: str) -> None:
-        """
-        Registers a SmartDashboard alert group name to monitor for errors and warnings.
+    def periodic(cls, output_table: LogTable) -> None:
+        """Reads all WPILib alerts and records changed groups to `output_table`."""
+        grouped: dict[str, tuple[list[str], list[str], list[str]]] = {}
+        for info in AlertSim.get_all():
+            group = info.group
+            table_name = "Alerts" if group in ("", "Alerts") else f"AlertGroups/{group}"
+            if table_name not in grouped:
+                grouped[table_name] = ([], [], [])
+            if not info.is_active():
+                continue
+            errors, warnings, infos = grouped[table_name]
+            level = info.level
+            if level == _HIGH:
+                errors.append(info.text)
+            elif level == _MEDIUM:
+                warnings.append(info.text)
+            elif level == _LOW:
+                infos.append(info.text)
 
-        :param group: The alert group key (e.g., `"Drive"`, `"Vision"`).
+        for table_name, (errors, warnings, infos) in grouped.items():
+            keys = cls._group_keys_cache.get(table_name)
+            if keys is None:
+                keys = _GroupKeys(table_name)
+                cls._group_keys_cache[table_name] = keys
+                output_table.put(keys.type_key, "Alerts")
 
-        Example:
-            >>> AlertLogger.registerGroup("Drive")
-        """
-        if group not in cls.groups:
-            cls.groups.append(group)
-
+            snapshot = (tuple(errors), tuple(warnings), tuple(infos))
+            if cls._last_payload.get(table_name) != snapshot:
+                cls._last_payload[table_name] = snapshot
+                output_table.put(keys.errors_key, errors)
+                output_table.put(keys.warnings_key, warnings)
+                output_table.put(keys.infos_key, infos)
