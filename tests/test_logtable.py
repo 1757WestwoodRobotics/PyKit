@@ -1,6 +1,7 @@
 from enum import Enum
 
-import hal
+import telemetry
+import wpilib
 from wpimath import Pose2d, Rotation2d
 from wpiutil import Color, Color8Bit
 
@@ -14,6 +15,15 @@ class _IntakeMode(Enum):
     OFF = 0
     IN = 1
     OUT = 2
+
+
+class _CustomTelemetry(telemetry.TelemetryLoggable):
+    def get_telemetry_type(self) -> str:
+        return "CustomTelem"
+
+    def log_to(self, table: telemetry.TelemetryTable) -> None:
+        table.log_unit("Velocity", 4.5, "meters per second")
+        table.log("Active", True)
 
 
 def test_logtable_put_and_get():
@@ -93,19 +103,9 @@ def test_logtable_insert_failure_throttled_with_traceback(capsys, monkeypatch):
     assert "Failed to insert 0.0 for /Val" in capsys.readouterr().out
 
 
-def test_logtable_color_roundtrip():
-    table = LogTable(2_000_000, "/RealOutputs/")
-    color = Color(0.5, 0.25, 0.75)
-    color8 = Color8Bit(127, 63, 191)
-    table.put("Color", color)
-    table.put("Color8", color8)
-    assert table.get_color("Color", Color.BLACK).hex_string() == color.hex_string()
-    assert (
-        table.get_color8bit("Color8", Color8Bit()).hex_string() == color8.hex_string()
-    )
+def test_logtable_extended_types_and_2d_arrays():
+    import hal
 
-
-def test_logtable_enums_tuples_and_typed_getters():
     root = LogTable(2_000_000, "/")
     table = root.get_subtable("RealOutputs")
     table.put("IgnoredNone", None)
@@ -120,6 +120,15 @@ def test_logtable_enums_tuples_and_typed_getters():
         _IntakeMode.OFF,
         _IntakeMode.OUT,
     ]
+
+    color = Color(0.5, 0.25, 0.75)
+    color8 = Color8Bit(127, 63, 191)
+    table.put("Color", color)
+    table.put("Color8", color8)
+    assert table.get_color("Color", Color.BLACK).hex_string() == color.hex_string()
+    assert (
+        table.get_color8bit("Color8", Color8Bit()).hex_string() == color8.hex_string()
+    )
 
     pose = Pose2d(1.0, 2.0, Rotation2d(0.5))
     table.put("RobotPose", pose)
@@ -141,3 +150,37 @@ def test_logtable_enums_tuples_and_typed_getters():
 
     table.put("PoseGrid", [[pose], []])
     assert table.get_2d("PoseGrid", Pose2d, []) == [[pose], []]
+
+
+def test_logtable_telemetry_loggable_mechanism2d_and_field2d():
+    mech = wpilib.Mechanism2d(2.0, 3.0)
+    arm_root = mech.get_root("Pivot", 1.0, 0.5)
+    arm_root.append_ligament("Arm", 0.8, 45.0)
+
+    field = wpilib.Field2d()
+    field.set_robot_pose(Pose2d(2.0, 3.0, Rotation2d(1.0)))
+
+    custom = _CustomTelemetry()
+
+    for table in (LogTable(1_000_000, "/"), LogTable(2_000_000, "/")):
+        out = table.get_subtable("RealOutputs")
+        out.put("Mech", mech)
+        out.put("Field", field)
+        out.put("Custom", custom)
+
+        assert table.get_string("RealOutputs/Mech/.type", "") == "Mechanism2d"
+        assert table.get_double_array("RealOutputs/Mech/dims", []) == [2.0, 3.0]
+        assert table.get_string("RealOutputs/Mech/Pivot/Arm/.type", "") == "line"
+        assert table.get_double("RealOutputs/Mech/Pivot/Arm/angle", 0.0) == 45.0
+
+        assert table.get_string("RealOutputs/Field/.type", "") == "Field2d"
+        assert "/.schema/struct:Pose2d" in table.get_all(False)
+        assert len(out.get_struct_array("Field/Robot", Pose2d, [])) == 1
+
+        assert table.get_string("RealOutputs/Custom/.type", "") == "CustomTelem"
+        assert table.get_double("RealOutputs/Custom/Velocity", 0.0) == 4.5
+        assert (
+            table.get_all(False)["/RealOutputs/Custom/Velocity"].unit
+            == "meters per second"
+        )
+        assert table.get_boolean("RealOutputs/Custom/Active", False) is True
