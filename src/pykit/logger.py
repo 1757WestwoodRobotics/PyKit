@@ -167,8 +167,10 @@ class Logger:
         unit: Optional[str] = None,
         type_str: str = "",
     ) -> None:
-        """Records a value to `/RealOutputs` or `/ReplayOutputs`."""
+        """Records a value or zero-arg supplier to `/RealOutputs` or `/ReplayOutputs`."""
         if cls.running:
+            if callable(value) and not isinstance(value, type):
+                value = value()
             cls.output_table.put(key, value, type_str=type_str, unit=unit)
 
     @classmethod
