@@ -1,4 +1,5 @@
 from wpimath import Pose2d, Rotation2d
+from wpiutil import Color, Color8Bit
 
 from pykit.logdatareceiver import LogDataReceiver
 from pykit.logreplaysource import LogReplaySource
@@ -80,3 +81,15 @@ def test_logtable_insert_failure_throttled_with_traceback(capsys, monkeypatch):
     now[0] = 105.0
     table.put("Val", 0.0)
     assert "Failed to insert 0.0 for /Val" in capsys.readouterr().out
+
+
+def test_logtable_color_roundtrip():
+    table = LogTable(2_000_000, "/RealOutputs/")
+    color = Color(0.5, 0.25, 0.75)
+    color8 = Color8Bit(127, 63, 191)
+    table.put("Color", color)
+    table.put("Color8", color8)
+    assert table.get_color("Color", Color.BLACK).hex_string() == color.hex_string()
+    assert (
+        table.get_color8bit("Color8", Color8Bit()).hex_string() == color8.hex_string()
+    )

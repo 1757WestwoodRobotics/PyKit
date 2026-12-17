@@ -2,7 +2,7 @@ import time
 import traceback
 from typing import Any, Optional, Set, cast
 
-from wpiutil import wpistruct
+from wpiutil import Color, Color8Bit, wpistruct
 
 from pykit.logvalue import LogValue
 
@@ -257,6 +257,36 @@ class LogTable:
         ) is not None and log_value.log_type == LogValue.LoggableType.STRING_ARRAY:
             return cast(list[str], log_value.value)
         return default_value
+
+    def get_color(self, key: str, default_value: Color) -> Color:
+        """Gets a `wpiutil.Color` parsed from its logged hex string."""
+        hex_str = self.get_string(key, "")
+        if not hex_str:
+            return default_value
+        try:
+            return Color.from_string(hex_str)
+        except (ValueError, RuntimeError):
+            return default_value
+
+    def get_color8bit(self, key: str, default_value: Color8Bit) -> Color8Bit:
+        """Gets a `wpiutil.Color8Bit` parsed from its logged hex string."""
+        hex_str = self.get_string(key, "")
+        if not hex_str:
+            return default_value
+        try:
+            return Color8Bit(Color.from_string(hex_str))
+        except (ValueError, RuntimeError):
+            return default_value
+
+    def _parse_color_list(self, key: str, as_8bit: bool) -> list[Any]:
+        parsed: list[Any] = []
+        for hex_str in self.get_string_array(key, []):
+            try:
+                color = Color.from_string(hex_str)
+                parsed.append(Color8Bit(color) if as_8bit else color)
+            except (ValueError, RuntimeError):
+                pass
+        return parsed
 
     def get_all(self, subtable_only: bool = False) -> dict[str, LogValue]:
         """Returns all entries in the table, optionally filtered by `self.prefix`."""

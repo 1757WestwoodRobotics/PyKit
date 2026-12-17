@@ -3,6 +3,7 @@ from enum import Enum
 from typing import Optional, Tuple
 
 from wpimath import Pose2d, Rotation2d
+from wpiutil import Color, Color8Bit
 
 from pykit.autolog import (
     AutoLogInputManager,
@@ -44,6 +45,8 @@ class ComplexInputs:
         default_factory=lambda: [Pose2d(0.5, 0.5, Rotation2d(0.0))]
     )
     sub: SubSystemInputs = field(default_factory=SubSystemInputs)
+    led_color: Color = field(default_factory=lambda: Color.from_string("#7F3FBF"))
+    led_color8: Color8Bit = field(default_factory=lambda: Color8Bit(10, 20, 30))
 
 
 @autologgable_output
@@ -51,6 +54,7 @@ class MockDriveSubsystem:
     def __init__(self):
         self.inputs = ComplexInputs()
         self.speed = 5.5
+        self.color = Color.RED
 
     @autolog_output(key="Drive/Speed", unit="m/s")
     def get_speed(self) -> float:
@@ -59,6 +63,10 @@ class MockDriveSubsystem:
     @autolog_output(key="Drive/IsActive")
     def is_active(self) -> bool:
         return self.speed > 0.0
+
+    @autolog_output(key="Drive/StatusColor")
+    def get_color(self) -> Color:
+        return self.color
 
 
 def test_autolog_to_from_log_roundtrip():
@@ -71,6 +79,8 @@ def test_autolog_to_from_log_roundtrip():
     original.waypoints = [Pose2d(1.0, 1.0, Rotation2d(0.5))]
     original.sub.sensor_val = 99.9
     original.sub.mode = RobotMode.AUTO
+    original.led_color = Color(0.25, 0.5, 0.75)
+    original.led_color8 = Color8Bit(64, 128, 192)
 
     original.to_log(table, "/Inputs")
 
@@ -87,6 +97,8 @@ def test_autolog_to_from_log_roundtrip():
     restored.waypoints = []
     restored.sub.sensor_val = 0.0
     restored.sub.mode = RobotMode.DISABLED
+    restored.led_color = Color.BLACK
+    restored.led_color8 = Color8Bit()
 
     restored.from_log(table, "/Inputs")
 
@@ -101,6 +113,8 @@ def test_autolog_to_from_log_roundtrip():
     assert restored.currents == [1.1, 2.2, 3.3]
     assert restored.flags == [True, False]
     assert restored.coords == (10.0, 20.0)
+    assert restored.led_color.hex_string() == original.led_color.hex_string()
+    assert restored.led_color8.hex_string() == original.led_color8.hex_string()
 
 
 def test_autolog_output_manager():
@@ -113,6 +127,7 @@ def test_autolog_output_manager():
 
     assert table.get_double("Drive/Speed", 0.0) == 7.2
     assert table.get_boolean("Drive/IsActive", False) is True
+    assert table.get_string("Drive/StatusColor", "") == Color.RED.hex_string()
     assert "/RealOutputs/Drive/Speed" in root.data
     assert "/RealOutputs//RealOutputs/Drive/Speed" not in root.data
     assert "/RealOutputs/RealOutputs/Drive/Speed" not in root.data

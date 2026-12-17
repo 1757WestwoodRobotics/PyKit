@@ -5,7 +5,7 @@ import inspect
 from types import NoneType, UnionType
 import typing
 
-from wpiutil import wpistruct
+from wpiutil import Color, Color8Bit, wpistruct
 
 from pykit.logtable import LogTable, is_wpistruct_array
 from pykit.logvalue import LogValue
@@ -308,6 +308,12 @@ def autolog(cls=None, /):
                     new_value = table.get_double(
                         field_prefix, value if value is not None else 0.0
                     )
+                elif field_type is Color:
+                    if f"{table.prefix}{field_prefix}" in table.data:
+                        new_value = table.get_color(field_prefix, value)
+                elif field_type is Color8Bit:
+                    if f"{table.prefix}{field_prefix}" in table.data:
+                        new_value = table.get_color8bit(field_prefix, value)
                 elif field_type is str:
                     new_value = table.get_string(
                         field_prefix, value if value is not None else ""
