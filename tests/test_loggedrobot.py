@@ -8,6 +8,15 @@ from pykit.logger import Logger
 from pykit.logtable import LogTable
 
 
+def _step_and_stop(robot) -> None:
+    robot.loops += 1
+    if robot.loops > robot.stop_after + 2:
+        raise RuntimeError("start_competition() did not exit after end_competition()")
+    Logger.record_output("LoopCount", robot.loops)
+    if robot.loops >= robot.stop_after:
+        robot.end_competition()
+
+
 class _StopAfterNRobot(LoggedRobot):
     def __init__(self, stop_after: int, use_timing: bool, receiver: LogDataReceiver):
         super().__init__(0.005)
@@ -18,14 +27,7 @@ class _StopAfterNRobot(LoggedRobot):
         Logger.start()
 
     def robot_periodic(self) -> None:
-        self.loops += 1
-        if self.loops > self.stop_after + 2:
-            raise RuntimeError(
-                "start_competition() did not exit after end_competition()"
-            )
-        Logger.record_output("LoopCount", self.loops)
-        if self.loops >= self.stop_after:
-            self.end_competition()
+        _step_and_stop(self)
 
 
 class _RecordingReceiver(LogDataReceiver):
@@ -81,3 +83,40 @@ def test_logged_opmode_robot_instantiation():
     robot.set_loop_overrun_warning_timeout(0.05)
     assert robot.use_timing is False
     robot.end_competition()
+
+
+class _StopAfterNOpModeRobot(LoggedOpModeRobot):
+    def __init__(self, stop_after: int, use_timing: bool, receiver: LogDataReceiver):
+        super().__init__(0.005, auto_discover=False)
+        self.set_use_timing(use_timing)
+        self.loops = 0
+        self.stop_after = stop_after
+        Logger.add_data_receiver(receiver)
+        Logger.start()
+
+    def robot_periodic(self) -> None:
+        _step_and_stop(self)
+
+
+@pytest.mark.parametrize("use_timing", [True, False])
+def test_logged_opmode_robot_start_competition_drains_logger(use_timing: bool):
+    Logger.end()
+    Logger.reset()
+    hal.initialize()
+
+    receiver = _RecordingReceiver()
+    robot = _StopAfterNOpModeRobot(
+        stop_after=3, use_timing=use_timing, receiver=receiver
+    )
+
+    robot.start_competition()
+
+    assert robot.loops == 3
+    assert Logger.running is False
+    assert receiver.ended is True
+    assert len(receiver.tables) == 4  # init + 3 periodic loops
+    assert (
+        receiver.tables[-1].get_double("RealOutputs/LoggedOpModeRobot/UserCodeMS", -1.0)
+        >= 0.0
+    )
+    Logger.reset()

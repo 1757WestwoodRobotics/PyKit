@@ -132,6 +132,8 @@ class Logger:
         cls.check_robot_base = True
         cls.check_console = True
         cls.robot_base_prefix = "LoggedRobot"
+        AutoLogInputManager.logged_classes.clear()
+        AutoLogOutputManager.registered_instances.clear()
         AlertLogger.reset()
 
     @classmethod
@@ -340,8 +342,7 @@ class Logger:
                     print(
                         "[ERROR] This robot did not start properly; is the replay logfile from PyKit?"
                     )
-                else:
-                    cls.end()
+                cls.end()
                 raise SystemExit(0)
 
         ds_start = RobotController.get_monotonic_time()
@@ -421,9 +422,6 @@ class Logger:
             cls.record_output(
                 "Logger/SystemStatsMS", (autolog_start - system_start) / 1_000_000.0
             )
-            root_sub = cls.entry.get_subtable("/")
-            for logged_input in AutoLogInputManager.get_inputs():
-                logged_input.to_log(root_sub, "/" + type(logged_input).__name__)
 
         cls.record_output(
             "Logger/AutoLogOutputMS", (alert_start - autolog_start) / 1_000_000.0

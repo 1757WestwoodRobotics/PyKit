@@ -1,10 +1,14 @@
+from dataclasses import dataclass
 import gc
+import sys
 import threading
 
 import pytest
 import wpilib
-from wpilib import RobotBase
+from wpilib import RobotBase, RobotController
 from wpiutil import Color
+
+from pykit.autolog import autolog, autolog_output, autologgable_output
 
 from pykit.logdatareceiver import LogDataReceiver
 from pykit.logger import Logger
@@ -195,3 +199,77 @@ def test_logger_record_output_suppliers_and_telemetry_types():
     assert frame.get_string("RealOutputs/Arm/Mech/.type", "") == "Mechanism2d"
     assert frame.get_double("RealOutputs/Arm/Mech/Base/Lift/length", 0.0) == 0.6
     _reset_logger()
+
+
+def test_logger_empty_replay_cycle_one_cleans_up():
+    _reset_logger()
+    Logger.AdvancedHooks.disable_robot_base_check()
+    orig_stdout = sys.stdout
+    orig_stderr = sys.stderr
+    orig_get_time = RobotController.get_time
+    receiver = MockReceiver()
+
+    try:
+        Logger.set_replay_source(DummyReplaySource())
+        Logger.add_data_receiver(receiver)
+        with pytest.raises(SystemExit):
+            Logger.start()
+
+        assert Logger.running is False
+        assert receiver.ended is True
+        assert sys.stdout is orig_stdout
+        assert sys.stderr is orig_stderr
+        assert RobotController.get_time is orig_get_time
+    finally:
+        _reset_logger()
+
+
+def test_logger_does_not_double_log_autolog_inputs_with_extra_slashes():
+    @autolog
+    @dataclass
+    class _ModuleInputs:
+        speed: float = 0.0
+
+    _reset_logger()
+    Logger.AdvancedHooks.disable_robot_base_check()
+    try:
+        Logger.start()
+        mod0 = _ModuleInputs(1.5)
+        mod1 = _ModuleInputs(2.5)
+        Logger.process_inputs("Mod0", mod0)
+        Logger.process_inputs("Mod1", mod1)
+        Logger.periodic_after_user()
+
+        assert Logger.entry.get_double("Mod0/speed", 0.0) == 1.5
+        assert Logger.entry.get_double("Mod1/speed", 0.0) == 2.5
+        assert not any(k.startswith("////") for k in Logger.entry.get_all(False))
+    finally:
+        _reset_logger()
+
+
+def test_logger_reset_clears_autolog_registries():
+    @autolog
+    @dataclass
+    class _TempInputs:
+        val: float = 3.0
+
+    @autologgable_output
+    class _TempSubsystem:
+        @autolog_output(key="Temp/Out")
+        def get_out(self) -> float:
+            return 7.0
+
+    _reset_logger()
+    _ = _TempInputs()
+    _ = _TempSubsystem()
+    _reset_logger()
+
+    Logger.AdvancedHooks.disable_robot_base_check()
+    try:
+        Logger.start()
+        Logger.periodic_after_user()
+        all_keys = Logger.entry.get_all(False)
+        assert "/RealOutputs/Temp/Out" not in all_keys
+        assert not any(k.endswith("/val") for k in all_keys)
+    finally:
+        _reset_logger()

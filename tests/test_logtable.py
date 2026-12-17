@@ -1,4 +1,4 @@
-from enum import Enum
+from enum import Enum, IntEnum
 
 import hal
 import telemetry
@@ -17,6 +17,11 @@ class _IntakeMode(Enum):
     OFF = 0
     IN = 1
     OUT = 2
+
+
+class _Priority(IntEnum):
+    LOW = 1
+    HIGH = 2
 
 
 class _CustomTelemetry(telemetry.TelemetryLoggable):
@@ -148,6 +153,30 @@ def test_logtable_extended_types_and_2d_arrays():
 
     table.put("PoseGrid", [[pose], []])
     assert table.get_2d("PoseGrid", Pose2d, []) == [[pose], []]
+
+
+def test_logtable_clearing_2d_and_bytes_arrays():
+    table = LogTable(1_000_000, "/RealOutputs")
+    table.put("RawPackets", [b"\x01\x02", b"\x03"])
+    table.put("RawPackets", [])
+    assert table.get_2d("RawPackets", bytes, []) == []
+
+    table.put("Matrix", [[1.0, 2.0], [3.0]])
+    table.put("Matrix", [])
+    assert table.get_2d("Matrix", float, []) == []
+
+    table.put("Matrix", [[1.0, 2.0], [3.0]])
+    table.put("Matrix", [[], []])
+    assert table.get_2d("Matrix", float, []) == [[], []]
+
+
+def test_logtable_int_enum_list_roundtrip():
+    table = LogTable(1_000_000, "/")
+    table.put("Priorities", [_Priority.LOW, _Priority.HIGH])
+    assert table.get_typed_list("Priorities", _Priority, []) == [
+        _Priority.LOW,
+        _Priority.HIGH,
+    ]
 
 
 def test_logtable_telemetry_loggable_mechanism2d_and_field2d():
