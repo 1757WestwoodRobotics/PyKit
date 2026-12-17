@@ -13,7 +13,7 @@ project = "PyKit"
 # pylint: disable=redefined-builtin
 copyright = "2025-2026, Westwood Robotics"
 author = "Westwood Robotics"
-release = "2027.0.0a8"
+release = "2027.0.0a8.post1"
 
 sys.path.insert(0, os.path.abspath("../../src"))
 

@@ -81,7 +81,7 @@ class Robot(LoggedRobot):
     def test_periodic(self) -> None:
         pass
 
-    def simulation_init(self) -> None:
+    def simulation_start(self) -> None:
         pass
 
     def simulation_periodic(self) -> None:
