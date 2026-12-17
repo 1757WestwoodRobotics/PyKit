@@ -1,7 +1,10 @@
+import json
+import threading
 import time
 import traceback
 from typing import Any, Optional, Set, TypeVar, cast
 
+import telemetry
 from wpiutil import Color, Color8Bit, wpistruct
 
 from pykit.logvalue import LogValue
@@ -11,6 +14,18 @@ _T = TypeVar("_T")
 _INSERT_FAILURE_LOG_INTERVAL_SECS = 5.0
 _MAX_RECURSION_DEPTH = 100
 _last_insert_failure_times: dict[str, float] = {}
+_BRIDGE_PREFIX = "/_pykit_bridge"
+_BRIDGE_LOCK = threading.Lock()
+_bridge_backend: Optional["_LogTableTelemetryBackend"] = None
+
+_NATIVE_TELEMETRY_LOGGABLE = getattr(
+    getattr(telemetry, "_telemetry", None), "TelemetryLoggable", None
+)
+_TELEMETRY_LOGGABLE_TYPES: tuple[type[Any], ...] = tuple(
+    t
+    for t in (_NATIVE_TELEMETRY_LOGGABLE, telemetry.TelemetryLoggable)
+    if t is not None
+)
 
 
 def is_wpistruct_array(value: Any) -> bool:
@@ -22,6 +37,214 @@ def is_wpistruct_array(value: Any) -> bool:
         and len(value) > 0
         and hasattr(value[0], "WPIStruct")
     )
+
+
+def _is_telemetry_loggable(value: Any) -> bool:
+    return bool(_TELEMETRY_LOGGABLE_TYPES) and isinstance(
+        value, _TELEMETRY_LOGGABLE_TYPES
+    )
+
+
+def _decode_unit_property(raw: str) -> str:
+    if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+        try:
+            decoded = json.loads(raw)
+            if isinstance(decoded, str):
+                return decoded
+        except json.JSONDecodeError:
+            pass
+    return raw
+
+
+class _LogTableTelemetryEntry(telemetry.TelemetryEntry):
+    """Bridges WPILib `TelemetryEntry` writes directly into the active `LogTable`."""
+
+    def __init__(self, rel_key: str, backend: "_LogTableTelemetryBackend") -> None:
+        super().__init__()
+        self.rel_key = rel_key
+        self.backend = backend
+        self.unit: Optional[str] = None
+        self.full_key: Optional[str] = None
+
+    def is_discard(self) -> bool:
+        return False
+
+    def keep_duplicates(self) -> None:
+        return None
+
+    def set_property(self, key: str, value: str) -> None:
+        if key != "unit":
+            return
+        unit = _decode_unit_property(value)
+        self.unit = unit
+        table = self.backend.active_table
+        if table is not None and self.full_key is not None:
+            existing = table.data.get(self.full_key)
+            if existing is not None:
+                existing.unit = unit
+
+    def _put(
+        self,
+        log_type: LogValue.LoggableType,
+        value: Any,
+        custom_type: str = "",
+    ) -> None:
+        table = self.backend.active_table
+        if table is None:
+            return
+        rel = self.rel_key
+        if (
+            log_type == LogValue.LoggableType.STRING
+            and custom_type == ""
+            and (rel == ".type" or rel.endswith("/.type"))
+        ):
+            self.backend.record_type(rel, value)
+        target_key = (
+            self.backend.target_key + "/" + rel if rel else self.backend.target_key
+        )
+        self.full_key = table.prefix + target_key
+        unit = self.unit if self.unit is not None else self.backend.unit_override
+        table.put_value(
+            target_key, LogValue.with_type(log_type, value, custom_type, unit)
+        )
+
+    def log_boolean(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.BOOLEAN, bool(value))
+
+    def log_boolean_array(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.BOOLEAN_ARRAY, [bool(x) for x in value])
+
+    def log_int8(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.INTEGER, int(value))
+
+    def log_int16(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.INTEGER, int(value))
+
+    def log_int16_array(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.INTEGER_ARRAY, [int(x) for x in value])
+
+    def log_int32(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.INTEGER, int(value))
+
+    def log_int32_array(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.INTEGER_ARRAY, [int(x) for x in value])
+
+    def log_int64(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.INTEGER, int(value))
+
+    def log_int64_array(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.INTEGER_ARRAY, [int(x) for x in value])
+
+    def log_float(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.FLOAT, float(value))
+
+    def log_float_array(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.FLOAT_ARRAY, [float(x) for x in value])
+
+    def log_double(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.DOUBLE, float(value))
+
+    def log_double_array(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.DOUBLE_ARRAY, [float(x) for x in value])
+
+    def log_string(self, value: str, type_string: str, _timestamp: Any) -> None:
+        custom_type = "" if type_string in ("", "string") else type_string
+        self._put(LogValue.LoggableType.STRING, value, custom_type)
+
+    def log_string_array(self, value: Any, _timestamp: Any) -> None:
+        self._put(LogValue.LoggableType.STRING_ARRAY, list(value))
+
+    def log_raw(self, value: Any, type_string: str, _timestamp: Any) -> None:
+        custom_type = "" if type_string in ("", "raw") else type_string
+        self._put(LogValue.LoggableType.RAW, bytes(value), custom_type)
+
+
+class _LogTableTelemetryBackend(telemetry.TelemetryBackend):
+    """TelemetryBackend adapter capturing `TelemetryLoggable` writes into a `LogTable`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.active_table: Optional["LogTable"] = None
+        self.slot_prefix: str = ""
+        self.target_key: str = ""
+        self.unit_override: Optional[str] = None
+        self.type_cache: dict[str, dict[str, str]] = {}
+        self.schema_cache: dict[str, dict[str, tuple[str, bytes]]] = {}
+
+    def record_type(self, rel_key: str, value: str) -> None:
+        slot_types = self.type_cache.setdefault(self.slot_prefix, {})
+        slot_types[rel_key] = value
+
+    def get_entry(self, path: str) -> telemetry.TelemetryEntry:
+        if path.startswith(self.slot_prefix):
+            rel_key = path[len(self.slot_prefix) :]
+        else:
+            rel_key = path.lstrip("/")
+        return _LogTableTelemetryEntry(rel_key, self)
+
+    def remove_entry(self, _path: str) -> None:
+        return None
+
+    def has_schema(self, schema_name: str) -> bool:
+        if self.active_table is None:
+            return False
+        return f"/.schema/{schema_name}" in self.active_table.data
+
+    def add_schema(self, schema_name: str, type_str: str, schema: Any) -> None:
+        raw = schema.encode() if isinstance(schema, str) else bytes(schema)
+        self.schema_cache.setdefault(self.slot_prefix, {})[schema_name] = (
+            type_str,
+            raw,
+        )
+        if self.active_table is None:
+            return
+        self.active_table.data["/.schema/" + schema_name] = LogValue.with_type(
+            LogValue.LoggableType.RAW, raw, type_str
+        )
+
+
+def _write_telemetry_loggable(
+    table: "LogTable", key: str, value: Any, unit: Optional[str] = None
+) -> None:
+    global _bridge_backend  # pylint: disable=global-statement
+    with _BRIDGE_LOCK:
+        if _bridge_backend is None:
+            _bridge_backend = _LogTableTelemetryBackend()
+            telemetry.TelemetryRegistry.register_backend(
+                _BRIDGE_PREFIX, _bridge_backend
+            )
+
+        telem_type = value.get_telemetry_type()
+        full_path = (table.prefix + key).strip("/") or "root"
+        slot_table = telemetry.get_table(f"{_BRIDGE_PREFIX}/{telem_type}")
+        slot_prefix = f"{_BRIDGE_PREFIX}/{telem_type}/{full_path}/"
+
+        _bridge_backend.active_table = table
+        _bridge_backend.slot_prefix = slot_prefix
+        _bridge_backend.target_key = key
+        _bridge_backend.unit_override = unit
+        try:
+            slot_table.log(full_path, value)
+            cached_types = _bridge_backend.type_cache.get(slot_prefix)
+            if cached_types:
+                for rel_key, type_val in cached_types.items():
+                    sub_key = f"{key}/{rel_key}"
+                    if (table.prefix + sub_key) not in table.data:
+                        table.put_value(
+                            sub_key,
+                            LogValue.with_type(LogValue.LoggableType.STRING, type_val),
+                        )
+            cached_schemas = _bridge_backend.schema_cache.get(slot_prefix)
+            if cached_schemas:
+                for schema_name, (schema_type, schema_raw) in cached_schemas.items():
+                    schema_key = "/.schema/" + schema_name
+                    if schema_key not in table.data:
+                        table.data[schema_key] = LogValue.with_type(
+                            LogValue.LoggableType.RAW, schema_raw, schema_type
+                        )
+        finally:
+            _bridge_backend.active_table = None
+            _bridge_backend.unit_override = None
 
 
 class LogTable:
@@ -111,7 +334,7 @@ class LogTable:
         type_str: str = "",
         unit: Optional[str] = None,
     ) -> None:
-        """Puts a value, struct, enum, color, or 2D sequence into the table."""
+        """Puts a value, struct, `TelemetryLoggable`, or 2D sequence into the table."""
         if value is None:
             return
         if hasattr(value, "WPIStruct"):
@@ -123,6 +346,8 @@ class LogTable:
                 unit,
             )
             self.put_value(key, log_value)
+        elif _is_telemetry_loggable(value):
+            _write_telemetry_loggable(self, key, value, unit)
         elif hasattr(value, "to_log"):
             if self.depth > _MAX_RECURSION_DEPTH:
                 print(
@@ -366,16 +591,6 @@ class LogTable:
         except (ValueError, RuntimeError):
             return default_value
 
-    def _parse_color_list(self, key: str, as_8bit: bool) -> list[Any]:
-        parsed: list[Any] = []
-        for hex_str in self.get_string_array(key, []):
-            try:
-                color = Color.from_string(hex_str)
-                parsed.append(Color8Bit(color) if as_8bit else color)
-            except (ValueError, RuntimeError):
-                pass
-        return parsed
-
     def get_struct(self, key: str, struct_type: type[_T], default_value: _T) -> _T:
         """Gets and unpacks a `WPIStruct` entry from the table."""
         log_value = self.data.get(self.prefix + key)
@@ -404,6 +619,16 @@ class LogTable:
                 return []
             return cast(list[_T], wpistruct.unpack_array(struct_type, log_value.value))
         return default_value
+
+    def _parse_color_list(self, key: str, as_8bit: bool) -> list[Any]:
+        parsed: list[Any] = []
+        for hex_str in self.get_string_array(key, []):
+            try:
+                color = Color.from_string(hex_str)
+                parsed.append(Color8Bit(color) if as_8bit else color)
+            except (ValueError, RuntimeError):
+                pass
+        return parsed
 
     def get_typed_list(
         self, key: str, elem_type: type[_T], default_value: list[_T]
