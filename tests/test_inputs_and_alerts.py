@@ -7,6 +7,7 @@ from wpiutil import Alert
 from pykit.alertlogger import AlertLogger
 from pykit.inputs.loggablepowerdistribution import LoggedPowerDistribution
 from pykit.inputs.loggablesystemstats import LoggedSystemStats
+from pykit.logger import Logger
 from pykit.logtable import LogTable
 from pykit.radiologger import RadioLogger
 
@@ -38,8 +39,6 @@ def test_alert_logger_groups():
 
 
 def test_alert_logger_merges_default_and_resets_across_logger_restart():
-    from pykit.logger import Logger
-
     AlertSim.reset_data()
     Logger.end()
     Logger.reset()

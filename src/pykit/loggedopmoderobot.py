@@ -10,10 +10,11 @@ class LoggedOpModeRobot(_LoggedLoopMixin, OpModeRobot):
     default_period = DEFAULT_PERIOD_SECS
     _pykit_robot_prefix = "LoggedOpModeRobot"
 
-    def __init__(
+    def __init__(  # pylint: disable=super-init-not-called
         self, period: float = DEFAULT_PERIOD_SECS, *, auto_discover: bool = True
     ) -> None:
-        OpModeRobotBase.__init__(self, period)
+        # Call OpModeRobotBase directly because OpModeRobot.__init__ omits period.
+        OpModeRobotBase.__init__(self, period)  # pylint: disable=non-parent-init-called
         if auto_discover:
             _opmode.discover_and_register(self)
         self._init_logged_loop(period, "LoggedOpModeRobot")
