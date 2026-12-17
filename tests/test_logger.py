@@ -158,3 +158,42 @@ def test_logger_gccounts_tracks_actual_collections():
     with_gc_count = Logger.output_table.get_double("LoggedRobot/GCCounts", 0.0)
     assert with_gc_count >= 1.0
     _reset_logger()
+
+
+def test_logger_record_output_suppliers_and_telemetry_types():
+    import wpilib
+    from wpiutil import Color
+
+    _reset_logger()
+    Logger.AdvancedHooks.disable_robot_base_check()
+
+    calls = 0
+
+    def _supplier() -> float:
+        nonlocal calls
+        calls += 1
+        return 9.25
+
+    Logger.record_output("ShouldSkip", _supplier)
+    assert calls == 0
+
+    receiver = MockReceiver()
+    Logger.add_data_receiver(receiver)
+    Logger.start()
+
+    mech = wpilib.Mechanism2d(1.5, 2.0)
+    mech.get_root("Base", 0.5, 0.25).append_ligament("Lift", 0.6, 90.0)
+
+    Logger.record_output("Lazy/Speed", _supplier, unit="m/s")
+    Logger.record_output("Status/Color", Color.GREEN)
+    Logger.record_output("Arm/Mech", mech)
+    Logger.periodic_after_user()
+    Logger.end()
+
+    assert calls == 1
+    frame = receiver.received_tables[0]
+    assert frame.get_double("RealOutputs/Lazy/Speed", 0.0) == 9.25
+    assert frame.get_string("RealOutputs/Status/Color", "") == Color.GREEN.hex_string()
+    assert frame.get_string("RealOutputs/Arm/Mech/.type", "") == "Mechanism2d"
+    assert frame.get_double("RealOutputs/Arm/Mech/Base/Lift/length", 0.0) == 0.6
+    _reset_logger()

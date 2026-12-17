@@ -147,6 +147,13 @@ class AutoLogOutputManager:
             else:
                 value = getattr(instance, member_spec.name)
 
+            if (
+                not member_spec.is_method
+                and callable(value)
+                and not isinstance(value, type)
+            ):
+                value = value()
+
             key = member_spec.key.lstrip("/")
 
             if member_spec.log_type is not None:
