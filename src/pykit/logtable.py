@@ -690,7 +690,10 @@ class LogTable:
         elif elem_type is int:
             result = self.get_integer_array(key, cast(list[int], default_value))
         elif elem_type is float:
-            result = self.get_double_array(key, cast(list[float], default_value))
+            if log_value.log_type == LogValue.LoggableType.FLOAT_ARRAY:
+                result = self.get_float_array(key, cast(list[float], default_value))
+            else:
+                result = self.get_double_array(key, cast(list[float], default_value))
         elif elem_type is str:
             result = self.get_string_array(key, cast(list[str], default_value))
         elif elem_type in (Color, Color8Bit):
