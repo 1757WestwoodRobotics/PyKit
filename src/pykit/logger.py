@@ -3,9 +3,9 @@ import inspect
 import os
 import sys
 import threading
-from typing import Any, Optional
+from typing import Any
 
-from wpilib import RobotBase, RobotController, Timer
+from wpilib import RobotBase, RobotController, Timer, deployinfo
 import wpiutil
 from wpiutil import Alert
 
@@ -16,6 +16,7 @@ from pykit.inputs.loggablepowerdistribution import LoggedPowerDistribution
 from pykit.inputs.loggablesystemstats import LoggedSystemStats
 from pykit.logdatareceiver import LogDataReceiver
 from pykit.logreplaysource import LogReplaySource
+from pykit import logtable as _logtable
 from pykit.logtable import LogTable
 from pykit.networktables.loggednetworkinput import LoggedNetworkInput
 from pykit.radiologger import RadioLogger
@@ -31,25 +32,28 @@ class _ConsoleRecorder:
         self.orig = orig
         self.lock = threading.Lock()
         self.chunks: list[str] = []
+        self._active = True
 
     def write(self, s: str) -> int:
-        try:
-            self.orig.write(s)
+        with self.lock:
+            try:
+                self.orig.write(s)
+                try:
+                    self.orig.flush()
+                except (OSError, ValueError):
+                    pass
+                if self._active:
+                    self.chunks.append(s)
+            except (OSError, ValueError, RuntimeError):
+                pass
+        return len(s)
+
+    def flush(self) -> None:
+        with self.lock:
             try:
                 self.orig.flush()
             except (OSError, ValueError):
                 pass
-            with self.lock:
-                self.chunks.append(s)
-        except (OSError, ValueError, RuntimeError):
-            pass
-        return len(s)
-
-    def flush(self) -> None:
-        try:
-            self.orig.flush()
-        except (OSError, ValueError):
-            pass
 
     def drain(self) -> str:
         with self.lock:
@@ -59,11 +63,19 @@ class _ConsoleRecorder:
             self.chunks.clear()
             return out
 
+    def close_capture(self) -> None:
+        with self.lock:
+            self._active = False
+            self.chunks.clear()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.orig, name)
+
 
 class Logger:
     """Central manager for recording and replaying robot telemetry in nanoseconds."""
 
-    replay_source: Optional[LogReplaySource] = None
+    replay_source: LogReplaySource | None = None
     running: bool = False
     cycle_count: int = 0
     entry: LogTable = LogTable(0)
@@ -73,21 +85,21 @@ class Logger:
     check_robot_base: bool = True
     robot_base_prefix: str = "LoggedRobot"
 
-    _orig_stdout: Optional[Any] = None
-    _orig_stderr: Optional[Any] = None
-    _orig_get_time: Optional[Any] = None
-    _orig_timer_get_timestamp: Optional[Any] = None
+    _orig_stdout: Any | None = None
+    _orig_stderr: Any | None = None
+    _orig_get_time: Any | None = None
+    _orig_timer_get_timestamp: Any | None = None
     _console_wrapped: bool = False
-    _console_stdout: Optional[_ConsoleRecorder] = None
-    _console_stderr: Optional[_ConsoleRecorder] = None
+    _console_stdout: _ConsoleRecorder | None = None
+    _console_stderr: _ConsoleRecorder | None = None
 
     data_receivers: list[LogDataReceiver] = []
     dashboard_inputs: list[LoggedNetworkInput] = []
-    _receiver_thread: Optional[ReceiverThread] = None
+    _receiver_thread: ReceiverThread | None = None
 
     _receiver_queue_fault: bool = False
     _last_receiver_queue_fault_ns: int = -(10**18)
-    _receiver_queue_warning_start_ns: Optional[int] = None
+    _receiver_queue_warning_start_ns: int | None = None
     _last_receiver_queue_warning_ns: int = -(10**18)
     _receiver_queue_alert = Alert(
         "AdvantageKit",
@@ -135,6 +147,7 @@ class Logger:
         AutoLogInputManager.logged_classes.clear()
         AutoLogOutputManager.registered_instances.clear()
         AlertLogger.reset()
+        _logtable._last_insert_failure_times.clear()
 
     @classmethod
     def disable_console_capture(cls) -> None:
@@ -142,7 +155,7 @@ class Logger:
         cls.check_console = False
 
     @classmethod
-    def set_replay_source(cls, replay_source: Optional[LogReplaySource]) -> None:
+    def set_replay_source(cls, replay_source: LogReplaySource | None) -> None:
         """Sets the log replay source; ignored when running on real hardware."""
         if cls.running:
             return
@@ -166,7 +179,7 @@ class Logger:
         cls,
         key: str,
         value: Any,
-        unit: Optional[str] = None,
+        unit: str | None = None,
         type_str: str = "",
     ) -> None:
         """Records a value or zero-arg supplier to `/RealOutputs` or `/ReplayOutputs`."""
@@ -178,8 +191,27 @@ class Logger:
     @classmethod
     def record_metadata(cls, key: str, value: str) -> None:
         """Records run metadata into `/RealMetadata` or `/ReplayMetadata`."""
-        if not cls.is_replay() and not cls.running:
+        if cls.running:
+            print(
+                "[PyKit] WARNING: Logger.record_metadata() called after Logger.start(); ignored."
+            )
+            return
+        if not cls.is_replay():
             cls.metadata[key] = value
+
+    @classmethod
+    def record_deploy_metadata(cls) -> None:
+        """Records WPILib deployinfo metadata (host, user, date, path, git) if available."""
+        deploy_config = deployinfo.get_deploy_data()
+        if deploy_config is None:
+            return
+        cls.record_metadata("Deploy Host", deploy_config.get("deploy-host", ""))
+        cls.record_metadata("Deploy User", deploy_config.get("deploy-user", ""))
+        cls.record_metadata("Deploy Date", deploy_config.get("deploy-date", ""))
+        cls.record_metadata("Code Path", deploy_config.get("code-path", ""))
+        cls.record_metadata("Git Hash", deploy_config.get("git-hash", ""))
+        cls.record_metadata("Git Branch", deploy_config.get("git-branch", ""))
+        cls.record_metadata("Git Description", deploy_config.get("git-desc", ""))
 
     @classmethod
     def process_inputs(cls, prefix: str, inputs: Any) -> None:
@@ -193,8 +225,12 @@ class Logger:
     @classmethod
     def add_data_receiver(cls, receiver: LogDataReceiver) -> None:
         """Adds a `LogDataReceiver` before `Logger.start()`."""
-        if not cls.running:
-            cls.data_receivers.append(receiver)
+        if cls.running:
+            print(
+                "[PyKit] WARNING: Logger.add_data_receiver() called after Logger.start(); ignored."
+            )
+            return
+        cls.data_receivers.append(receiver)
 
     @classmethod
     def register_dashboard_input(cls, dashboard_input: LoggedNetworkInput) -> None:
@@ -296,6 +332,10 @@ class Logger:
             except (AttributeError, RuntimeError):
                 pass
             cls._console_wrapped = False
+            if cls._console_stdout is not None:
+                cls._console_stdout.close_capture()
+            if cls._console_stderr is not None:
+                cls._console_stderr.close_capture()
             cls._console_stdout = None
             cls._console_stderr = None
             cls._orig_stdout = None
@@ -371,7 +411,7 @@ class Logger:
         cls,
         user_code_length_ns: int = 0,
         periodic_before_length_ns: int = 0,
-        extra_console_data: Optional[str] = None,
+        extra_console_data: str | None = None,
     ) -> None:
         """Logs DS/SystemStats/PD/AutoLog/Alerts/Radio/Console and enqueues frame to receivers."""
         if not cls.running:
