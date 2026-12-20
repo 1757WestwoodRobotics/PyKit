@@ -1,4 +1,4 @@
-import fcntl
+import json
 import socket
 import struct
 import threading
@@ -12,6 +12,10 @@ from pykit.logtable import LogTable
 
 def _get_status_url() -> str | None:
     """Resolves the VH-109 radio status URL from a 10.x.y.* interface without team config."""
+    try:
+        import fcntl  # pylint: disable=import-outside-toplevel
+    except ImportError:
+        return None
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
@@ -65,7 +69,7 @@ class RadioLogger:
                 cls._status_url, timeout=cls._timeout_secs
             ) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
-                response_str = "".join(raw.split())
+                response_str = json.dumps(json.loads(raw), separators=(",", ":"))
         except (urllib.error.URLError, OSError, TimeoutError, ValueError):
             pass
 
@@ -83,10 +87,14 @@ class RadioLogger:
 
     @classmethod
     def end(cls) -> None:
-        """Stops the radio polling notifier if running."""
+        """Stops the radio polling notifier if running and resets cached state."""
         if cls._notifier is not None:
             cls._notifier.stop()
             cls._notifier = None
+        with cls._lock:
+            cls._status_url = None
+            cls._is_connected = False
+            cls._status_json = ""
 
     @classmethod
     def periodic(cls, table: LogTable) -> None:

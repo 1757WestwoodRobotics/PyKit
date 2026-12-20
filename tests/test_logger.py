@@ -1,7 +1,11 @@
 from dataclasses import dataclass
 import gc
+import io
+import socket
 import sys
 import threading
+import urllib.error
+import urllib.request
 
 import pytest
 import wpilib
@@ -14,6 +18,7 @@ from pykit.logdatareceiver import LogDataReceiver
 from pykit.logger import Logger
 from pykit.logreplaysource import LogReplaySource
 from pykit.logtable import LogTable
+from pykit.radiologger import RadioLogger, _get_status_url
 from pykit.receiverthread import RECEIVER_QUEUE_CAPACITY, ReceiverThread
 
 
@@ -340,3 +345,66 @@ def test_receiver_thread_bounded_shutdown_when_queue_full():
         if rt._thread is not None:
             rt._thread.join(timeout=1.0)
 
+
+def test_radiologger_url_resolution_json_minification_and_end_reset(monkeypatch):
+    RadioLogger.end()
+
+    # Missing fcntl (Windows) returns None cleanly
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    assert _get_status_url() is None
+    monkeypatch.delitem(sys.modules, "fcntl")
+
+    import fcntl as real_fcntl  # pylint: disable=import-outside-toplevel
+
+    monkeypatch.setattr(socket, "if_nameindex", lambda: [(1, "lo"), (2, "eth0")])
+    fake_ioctl_result = b"\x00" * 20 + bytes([10, 17, 57, 5]) + b"\x00" * 20
+    monkeypatch.setattr(real_fcntl, "ioctl", lambda *_args: fake_ioctl_result)
+    assert _get_status_url() == "http://10.17.57.1/status"
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda *_args, **_kwargs: _FakeResp(
+            b'{ "status": "hello world", "ok": true }\n'
+        ),
+    )
+    RadioLogger._poll()
+    table = LogTable(0)
+    RadioLogger.periodic(table)
+    assert table.get_boolean("Connected", False) is True
+    assert table.get_string("Status", "") == '{"status":"hello world","ok":true}'
+
+    # URLError resets connected/status
+    def _raise_url(*_args, **_kwargs):
+        raise urllib.error.URLError("down")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _raise_url)
+    RadioLogger._poll()
+    table2 = LogTable(0)
+    RadioLogger.periodic(table2)
+    assert table2.get_boolean("Connected", True) is False
+    assert table2.get_string("Status", "x") == ""
+
+    # end() resets cached state
+    RadioLogger.end()
+    assert RadioLogger._status_url is None
+    assert RadioLogger._is_connected is False
+    assert RadioLogger._status_json == ""
+
+
+def test_radiologger_auto_starts_on_real_robot(monkeypatch):
+    RadioLogger.end()
+    monkeypatch.setattr(RobotBase, "is_real", staticmethod(lambda: True))
+    table = LogTable(0)
+    RadioLogger.periodic(table)
+    try:
+        assert RadioLogger._notifier is not None
+    finally:
+        RadioLogger.end()
