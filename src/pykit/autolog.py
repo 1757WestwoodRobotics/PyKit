@@ -3,6 +3,7 @@ import enum
 import inspect
 from types import NoneType, UnionType
 import typing
+import weakref
 
 from wpiutil import Color, Color8Bit, wpistruct
 
@@ -65,19 +66,28 @@ class AutoLogOutputManager:
 
     logged_members: typing.Dict[typing.Type, typing.List[MemberSpec]] = {}
 
-    registered_instances: typing.List[typing.Any] = []
+    registered_instances: weakref.WeakValueDictionary[int, typing.Any] = (
+        weakref.WeakValueDictionary()
+    )
+    _unweakrefable_instances: dict[int, typing.Any] = {}
 
     @classmethod
     def register_instance(cls, instance: typing.Any) -> None:
         """Explicitly registers an instance for output logging."""
-        if instance not in cls.registered_instances:
-            cls.registered_instances.append(instance)
+        obj_id = id(instance)
+        try:
+            cls.registered_instances[obj_id] = instance
+        except TypeError:
+            cls._unweakrefable_instances[obj_id] = instance
 
     @classmethod
     def publish_all(cls, table: LogTable, root_instance=None) -> None:
         """Publishes all registered members of tracked instances."""
         if root_instance is None:
-            root_instance = cls.registered_instances
+            instances = list(cls.registered_instances.values())
+            if cls._unweakrefable_instances:
+                instances.extend(cls._unweakrefable_instances.values())
+            root_instance = instances
 
         seen: set[int] = set()
         for instance in root_instance:
@@ -128,13 +138,22 @@ class AutoLogOutputManager:
     def publish(cls, instance: typing.Any, table: LogTable) -> None:
         """Publishes all registered members of `instance` into `table`."""
         class_type = type(instance)
-        members = cls.logged_members.get(class_type)
+        members: list[MemberSpec] | None = None
+        matched_class: typing.Type | None = None
+        for mro_cls in class_type.__mro__:
+            members = cls.logged_members.get(mro_cls)
+            if members is not None:
+                matched_class = mro_cls
+                break
         if members is None:
             return
 
         for member_spec in members:
             if member_spec.is_method:
-                if member_spec.unbound_callable is not None:
+                if (
+                    matched_class is class_type
+                    and member_spec.unbound_callable is not None
+                ):
                     value = member_spec.unbound_callable(instance)
                 else:
                     value = getattr(instance, member_spec.name)()
@@ -177,8 +196,10 @@ def autolog_output(
     """Decorator marking a getter method or field for automatic output logging."""
 
     def decorator(member: typing.Any):
-        typing.cast(_HasAutoLogInfo, member)._autolog_output_info = {
-            "is_method": inspect.isfunction(member),
+        is_prop = isinstance(member, property)
+        target = member.fget if is_prop and member.fget is not None else member
+        typing.cast(_HasAutoLogInfo, target)._autolog_output_info = {
+            "is_method": False if is_prop else inspect.isfunction(member),
             "log_type": log_type,
             "custom_type": custom_type,
             "key": key,
@@ -194,11 +215,15 @@ def autologgable_output(cls):
     for name in dir(cls):
         member = getattr(cls, name)
         info = getattr(member, "_autolog_output_info", None)
+        is_prop = False
+        if info is None and isinstance(member, property) and member.fget is not None:
+            info = getattr(member.fget, "_autolog_output_info", None)
+            is_prop = True
         if isinstance(info, dict):
             AutoLogOutputManager.register_member(
                 cls,
                 name,
-                bool(info.get("is_method", False)),
+                False if is_prop else bool(info.get("is_method", False)),
                 typing.cast(
                     typing.Optional[LogValue.LoggableType], info.get("log_type")
                 ),

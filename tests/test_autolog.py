@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from enum import Enum
+import gc
 from typing import Optional, Tuple, Union
 
 from wpimath import Pose2d, Rotation2d
@@ -282,3 +283,64 @@ def test_autolog_nested_none_field():
     dst.from_log(empty_table, "/Inputs")  # pylint: disable=no-member
     assert dst.sub is None
 
+
+def test_autologgable_output_mro_and_stacked_property():
+    @autologgable_output
+    class BaseOutput:
+        @autolog_output(key="MRO/BaseVal")
+        def get_base(self) -> int:
+            return 10
+
+        @property
+        @autolog_output(key="MRO/PropAbove", unit="meters")
+        def prop_above(self) -> float:
+            return 2.5
+
+        @autolog_output(key="MRO/PropBelow")
+        @property
+        def prop_below(self) -> float:
+            return 3.5
+
+    class UndecoratedSubclass(BaseOutput):
+        def get_base(self) -> int:
+            return 20
+
+    sub = UndecoratedSubclass()
+    root = LogTable(1_000_000, "/")
+    table = root.get_subtable("RealOutputs")
+    AutoLogOutputManager.publish_all(table, [sub])
+
+    assert table.get_integer("MRO/BaseVal", 0) == 20
+    assert table.get_double("MRO/PropAbove", 0.0) == 2.5
+    assert root.get_all(False)["/RealOutputs/MRO/PropAbove"].unit == "meters"
+    assert table.get_double("MRO/PropBelow", 0.0) == 3.5
+
+
+def test_autolog_output_manager_weak_identity_tracking():
+    eq_calls = 0
+
+    @autologgable_output
+    class EqHostileOutput:
+        __hash__ = None
+
+        def __init__(self, val: int) -> None:
+            self.val = val
+
+        def __eq__(self, other: object) -> bool:
+            nonlocal eq_calls
+            eq_calls += 1
+            raise AssertionError("__eq__ must not be called for registration")
+
+        @autolog_output(key="Weak/Val")
+        def get_val(self) -> int:
+            return self.val
+
+    AutoLogOutputManager.registered_instances.clear()
+    obj = EqHostileOutput(5)
+    obj_id = id(obj)
+    assert eq_calls == 0
+    assert obj_id in AutoLogOutputManager.registered_instances
+
+    del obj
+    gc.collect()
+    assert obj_id not in AutoLogOutputManager.registered_instances
