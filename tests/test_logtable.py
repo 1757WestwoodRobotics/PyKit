@@ -318,3 +318,11 @@ def test_logtable_clear_caches():
     assert not logtable._last_insert_failure_times
     assert not logtable._bridge_backend.type_cache
     assert not logtable._bridge_backend.schema_cache
+
+
+def test_logtable_get_typed_list_float_array():
+    table = LogTable(1_000_000, "/")
+    table.put_value(
+        "Floats", LogValue.with_type(LogValue.LoggableType.FLOAT_ARRAY, [1.5, 2.5])
+    )
+    assert table.get_typed_list("Floats", float, []) == [1.5, 2.5]

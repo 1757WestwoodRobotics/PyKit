@@ -146,8 +146,10 @@ class Logger:
         cls.robot_base_prefix = "LoggedRobot"
         AutoLogInputManager.logged_classes.clear()
         AutoLogOutputManager.registered_instances.clear()
+        AutoLogOutputManager._unweakrefable_instances.clear()
         AlertLogger.reset()
         _logtable._last_insert_failure_times.clear()
+        LogTable.clear_caches()
 
     @classmethod
     def disable_console_capture(cls) -> None:

@@ -13,7 +13,12 @@ from wpilib import RobotBase, RobotController, deployinfo
 from wpiutil import Color
 
 from pykit import logtable as _logtable
-from pykit.autolog import autolog, autolog_output, autologgable_output
+from pykit.autolog import (
+    AutoLogOutputManager,
+    autolog,
+    autolog_output,
+    autologgable_output,
+)
 
 from pykit.logdatareceiver import LogDataReceiver
 from pykit.logger import Logger
@@ -280,6 +285,29 @@ def test_logger_reset_clears_autolog_registries():
         assert not any(k.endswith("/val") for k in all_keys)
     finally:
         _reset_logger()
+
+
+def test_logger_reset_clears_unweakrefable_and_logtable_caches():
+    @autologgable_output
+    class _SlottedSubsystem:
+        __slots__ = ()
+
+        @autolog_output(key="Slotted/Out")
+        def get_out(self) -> float:
+            return 1.0
+
+    _reset_logger()
+    _ = _SlottedSubsystem()
+    assert AutoLogOutputManager._unweakrefable_instances
+
+    table = LogTable(1_000_000, "/")
+    table.put("CacheVal", 0)
+    table.put("CacheVal", 0.0)
+    assert _logtable._last_insert_failure_times
+
+    _reset_logger()
+    assert not AutoLogOutputManager._unweakrefable_instances
+    assert not _logtable._last_insert_failure_times
 
 
 def test_abcs_cannot_be_instantiated_directly():
