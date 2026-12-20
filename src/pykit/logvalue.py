@@ -123,7 +123,14 @@ class LogValue:
         """Constructs a `LogValue` with an explicit `LoggableType` without re-inferring."""
         val = LogValue.__new__(LogValue)
         val.log_type = log_type
-        val.value = list(data) if isinstance(data, (list, tuple)) else data
+        if isinstance(data, (list, tuple)):
+            val.value = list(data)
+        elif log_type == LogValue.LoggableType.RAW and isinstance(
+            data, (bytearray, memoryview)
+        ):
+            val.value = bytes(data)
+        else:
+            val.value = data
         val.custom_type = type_str
         val.unit = unit
         return val

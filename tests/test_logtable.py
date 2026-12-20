@@ -216,3 +216,105 @@ def test_logtable_telemetry_loggable_mechanism2d_and_field2d():
             == "meters per second"
         )
         assert table.get_boolean("RealOutputs/Custom/Active", False) is True
+
+
+def test_logtable_get_array_returns_shallow_copy():
+    table = LogTable(1_000_000, "/")
+    table.put("Bools", [True, False])
+    table.put("Ints", [1, 2])
+    table.put_value(
+        "Floats", LogValue.with_type(LogValue.LoggableType.FLOAT_ARRAY, [1.5, 2.5])
+    )
+    table.put("Doubles", [3.5, 4.5])
+    table.put("Strings", ["a", "b"])
+
+    bools = table.get_boolean_array("Bools", [])
+    bools.append(True)
+    assert table.get_boolean_array("Bools", []) == [True, False]
+
+    ints = table.get_integer_array("Ints", [])
+    ints[0] = 99
+    assert table.get_integer_array("Ints", []) == [1, 2]
+
+    floats = table.get_float_array("Floats", [])
+    floats.clear()
+    assert table.get_float_array("Floats", []) == [1.5, 2.5]
+
+    doubles = table.get_double_array("Doubles", [])
+    doubles.append(9.9)
+    assert table.get_double_array("Doubles", []) == [3.5, 4.5]
+
+    strings = table.get_string_array("Strings", [])
+    strings[0] = "z"
+    assert table.get_string_array("Strings", []) == ["a", "b"]
+
+
+def test_logtable_get_typed_list_type_mismatch_and_bytes():
+    table = LogTable(1_000_000, "/")
+    table.put("Num", 42)
+    table.put("RawData", b"\x01\x02")
+    table.put("RawPackets", [b"\x01\x02", b"\x03"])
+
+    assert table.get_typed_list("Num", int, [99]) == [99]
+    assert table.get_typed_list("Num", bool, [True]) == [True]
+    assert table.get_typed_list("Num", float, [1.5]) == [1.5]
+    assert table.get_typed_list("Num", str, ["fallback"]) == ["fallback"]
+    assert table.get_typed_list("Num", Color, [Color.BLACK]) == [Color.BLACK]
+    assert table.get_typed_list("Num", _IntakeMode, [_IntakeMode.OFF]) == [
+        _IntakeMode.OFF
+    ]
+    pose = Pose2d()
+    assert table.get_typed_list("Num", Pose2d, [pose]) == [pose]
+
+    assert table.get_typed_list("RawData", bytes, [b"\xff"]) == [b"\xff"]
+    assert table.get_typed_list("RawPackets", bytes, []) == [b"\x01\x02", b"\x03"]
+
+
+def test_logtable_telemetry_set_property_does_not_mutate_cloned_snapshot():
+    table = LogTable(1_000_000, "/")
+    table.put("Custom", _CustomTelemetry())
+    snapshot = LogTable.clone(table)
+
+    backend = logtable._bridge_backend
+    assert backend is not None
+    entry = logtable._LogTableTelemetryEntry("Velocity", backend)
+    entry.full_key = "/Custom/Velocity"
+    backend.active_table = table
+    try:
+        entry.set_property("unit", '"radians"')
+    finally:
+        backend.active_table = None
+
+    assert snapshot.get_all(False)["/Custom/Velocity"].unit == "meters per second"
+    assert table.get_all(False)["/Custom/Velocity"].unit == "radians"
+
+
+def test_logtable_put_value_mismatch_message_includes_types(capsys):
+    LogTable.clear_caches()
+    table = LogTable(1_000_000, "/")
+    table.put("Val", 0)
+    table.put("Val", 0.0)
+    out = capsys.readouterr().out
+    assert "Failed to insert 0.0 for /Val" in out
+    assert "attempted LoggableType.DOUBLE" in out
+    assert "type is LoggableType.INTEGER" in out
+
+
+def test_logtable_clear_caches():
+    table = LogTable(1_000_000, "/")
+    table.put("CustomCacheTest", _CustomTelemetry())
+    field = wpilib.Field2d()
+    field.set_robot_pose(Pose2d(1.0, 2.0, Rotation2d(0.5)))
+    table.put("FieldCacheTest", field)
+    table.put("Val", 0)
+    table.put("Val", 0.0)
+
+    assert logtable._last_insert_failure_times
+    assert logtable._bridge_backend is not None
+    assert logtable._bridge_backend.type_cache
+    assert logtable._bridge_backend.schema_cache
+
+    LogTable.clear_caches()
+    assert not logtable._last_insert_failure_times
+    assert not logtable._bridge_backend.type_cache
+    assert not logtable._bridge_backend.schema_cache

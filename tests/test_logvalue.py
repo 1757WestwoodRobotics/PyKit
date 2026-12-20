@@ -132,3 +132,13 @@ def test_logvalue_copies_input_list():
     v_list = LogValue(samples)
     samples[0] = 99.0
     assert v_list.value == [1.0, 2.0]
+
+
+def test_logvalue_with_type_normalizes_raw_bytes():
+    v_ba = LogValue.with_type(LogValue.LoggableType.RAW, bytearray(b"\x01\x02"))
+    assert isinstance(v_ba.value, bytes)
+    assert v_ba.value == b"\x01\x02"
+
+    v_mv = LogValue.with_type(LogValue.LoggableType.RAW, memoryview(b"\x03\x04"))
+    assert isinstance(v_mv.value, bytes)
+    assert v_mv.value == b"\x03\x04"
