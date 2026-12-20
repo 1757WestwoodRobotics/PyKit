@@ -2,7 +2,7 @@ import json
 import threading
 import time
 import traceback
-from typing import Any, Optional, Set, TypeVar, cast
+from typing import Any, Optional, Set, TypeVar, cast, overload
 
 import telemetry
 from wpiutil import Color, Color8Bit, wpistruct
@@ -13,6 +13,7 @@ _T = TypeVar("_T")
 
 _INSERT_FAILURE_LOG_INTERVAL_SECS = 5.0
 _MAX_RECURSION_DEPTH = 100
+_FAST_PRIMITIVES = frozenset((bool, int, float, str, bytes))
 _last_insert_failure_times: dict[str, float] = {}
 _BRIDGE_PREFIX = "/_pykit_bridge"
 _BRIDGE_LOCK = threading.Lock()
@@ -80,8 +81,13 @@ class _LogTableTelemetryEntry(telemetry.TelemetryEntry):
         table = self.backend.active_table
         if table is not None and self.full_key is not None:
             existing = table.data.get(self.full_key)
-            if existing is not None:
-                existing.unit = unit
+            if existing is not None and existing.unit != unit:
+                table.data[self.full_key] = LogValue.with_type(
+                    existing.log_type,
+                    existing.value,
+                    existing.custom_type,
+                    unit,
+                )
 
     def _put(
         self,
@@ -273,6 +279,15 @@ class LogTable:
         new_table.data = source.data.copy()
         return new_table
 
+    @staticmethod
+    def clear_caches() -> None:
+        """Clears module-level telemetry bridge and failure-throttle caches."""
+        _last_insert_failure_times.clear()
+        with _BRIDGE_LOCK:
+            if _bridge_backend is not None:
+                _bridge_backend.type_cache.clear()
+                _bridge_backend.schema_cache.clear()
+
     def get_timestamp(self) -> int:
         """Gets the table frame timestamp in nanoseconds."""
         return self._timestamp
@@ -336,6 +351,9 @@ class LogTable:
     ) -> None:
         """Puts a value, struct, `TelemetryLoggable`, or 2D sequence into the table."""
         if value is None:
+            return
+        if type(value) in _FAST_PRIMITIVES:
+            self.put_value(key, LogValue(value, type_str, unit))
             return
         if hasattr(value, "WPIStruct"):
             self.add_struct_schema(value, set())
@@ -455,18 +473,18 @@ class LogTable:
         """Puts a pre-constructed `LogValue` into the table."""
         full_key = self.prefix + key
         val = log_value.value
+        current_val = self.data.get(full_key)
 
         if isinstance(val, list) and not val:
-            current_val = self.data.get(full_key)
-            if current_val is not None:
-                log_value.log_type = current_val.log_type
-                log_value.custom_type = current_val.custom_type
-                if current_val.custom_type.startswith("struct"):
-                    log_value.value = b""
-            else:
+            if current_val is None:
                 return
+            log_value.log_type = current_val.log_type
+            log_value.custom_type = current_val.custom_type
+            if current_val.custom_type.startswith("struct"):
+                log_value.value = b""
+            self.data[full_key] = log_value
+            return
 
-        current_val = self.data.get(full_key)
         if current_val is None or (
             current_val.log_type == log_value.log_type
             and current_val.custom_type == log_value.custom_type
@@ -481,8 +499,19 @@ class LogTable:
             ):
                 _last_insert_failure_times[full_key] = now
                 stack = "".join(traceback.format_stack())
+                expected = (
+                    f"{current_val.log_type} ({current_val.custom_type})"
+                    if current_val.custom_type
+                    else str(current_val.log_type)
+                )
+                attempted = (
+                    f"{log_value.log_type} ({log_value.custom_type})"
+                    if log_value.custom_type
+                    else str(log_value.log_type)
+                )
                 print(
-                    f"Failed to insert {log_value.value} for {full_key}:\n{stack}",
+                    f"Failed to insert {log_value.value} for {full_key}: "
+                    f"attempted {attempted} but type is {expected}\n{stack}",
                     end="",
                 )
 
@@ -545,7 +574,7 @@ class LogTable:
         if (
             log_value := self.data.get(self.prefix + key)
         ) is not None and log_value.log_type == LogValue.LoggableType.BOOLEAN_ARRAY:
-            return cast(list[bool], log_value.value)
+            return list(cast(list[bool], log_value.value))
         return default_value
 
     def get_integer_array(self, key: str, default_value: list[int]) -> list[int]:
@@ -553,7 +582,7 @@ class LogTable:
         if (
             log_value := self.data.get(self.prefix + key)
         ) is not None and log_value.log_type == LogValue.LoggableType.INTEGER_ARRAY:
-            return cast(list[int], log_value.value)
+            return list(cast(list[int], log_value.value))
         return default_value
 
     def get_float_array(self, key: str, default_value: list[float]) -> list[float]:
@@ -561,7 +590,7 @@ class LogTable:
         if (
             log_value := self.data.get(self.prefix + key)
         ) is not None and log_value.log_type == LogValue.LoggableType.FLOAT_ARRAY:
-            return cast(list[float], log_value.value)
+            return list(cast(list[float], log_value.value))
         return default_value
 
     def get_double_array(self, key: str, default_value: list[float]) -> list[float]:
@@ -569,7 +598,7 @@ class LogTable:
         if (
             log_value := self.data.get(self.prefix + key)
         ) is not None and log_value.log_type == LogValue.LoggableType.DOUBLE_ARRAY:
-            return cast(list[float], log_value.value)
+            return list(cast(list[float], log_value.value))
         return default_value
 
     def get_string_array(self, key: str, default_value: list[str]) -> list[str]:
@@ -577,7 +606,7 @@ class LogTable:
         if (
             log_value := self.data.get(self.prefix + key)
         ) is not None and log_value.log_type == LogValue.LoggableType.STRING_ARRAY:
-            return cast(list[str], log_value.value)
+            return list(cast(list[str], log_value.value))
         return default_value
 
     def get_color(self, key: str, default_value: Color) -> Color:
@@ -642,35 +671,57 @@ class LogTable:
     def get_typed_list(
         self, key: str, elem_type: type[_T], default_value: list[_T]
     ) -> list[_T]:
-        """Gets a 1D list of `elem_type` (primitives, `Enum`, `Color`, `Color8Bit`, `WPIStruct`)."""
-        if f"{self.prefix}{key}" not in self.data:
+        """Gets a 1D list of `elem_type` (primitives, `Enum`, `Color`, `Color8Bit`, `WPIStruct`, `bytes`)."""
+        if elem_type is bytes:
+            if (self.prefix + key + "/length") not in self.data:
+                return default_value
+            length = self.get_integer(f"{key}/length", 0)
+            return cast(
+                list[_T], [self.get_raw(f"{key}/{i}", b"") for i in range(length)]
+            )
+
+        log_value = self.data.get(self.prefix + key)
+        if log_value is None:
             return default_value
 
-        result: Any
+        result: Any = default_value
         if elem_type is bool:
-            result = self.get_boolean_array(key, [])
+            result = self.get_boolean_array(key, cast(list[bool], default_value))
         elif elem_type is int:
-            result = self.get_integer_array(key, [])
+            result = self.get_integer_array(key, cast(list[int], default_value))
         elif elem_type is float:
-            result = self.get_double_array(key, [])
+            result = self.get_double_array(key, cast(list[float], default_value))
         elif elem_type is str:
-            result = self.get_string_array(key, [])
+            result = self.get_string_array(key, cast(list[str], default_value))
         elif elem_type in (Color, Color8Bit):
-            result = self._parse_color_list(key, elem_type is Color8Bit)
+            if log_value.log_type == LogValue.LoggableType.STRING_ARRAY:
+                result = self._parse_color_list(key, elem_type is Color8Bit)
         elif hasattr(elem_type, "__members__"):
-            members = getattr(elem_type, "__members__")
-            result = [
-                members[s] for s in self.get_string_array(key, []) if s in members
-            ]
+            if log_value.log_type == LogValue.LoggableType.STRING_ARRAY:
+                members = getattr(elem_type, "__members__")
+                result = [members[s] for s in log_value.value if s in members]
         elif hasattr(elem_type, "WPIStruct"):
-            result = self.get_struct_array(key, elem_type, [])
-        else:
-            result = self.get(key, default_value)
+            result = self.get_struct_array(key, elem_type, default_value)
+        elif isinstance(log_value.value, list):
+            result = list(log_value.value)
         return cast(list[_T], result)
 
+    @overload
     def get_2d(
-        self, key: str, elem_type: type[_T], default_value: list[Any]
-    ) -> list[Any]:
+        self, key: str, elem_type: type[bytes], default_value: list[bytes]
+    ) -> list[bytes]: ...
+
+    @overload
+    def get_2d(
+        self, key: str, elem_type: type[_T], default_value: list[list[_T]]
+    ) -> list[list[_T]]: ...
+
+    def get_2d(
+        self,
+        key: str,
+        elem_type: type[_T],
+        default_value: list[bytes] | list[list[_T]],
+    ) -> list[bytes] | list[list[_T]]:
         """Gets a 2D array (`list[bytes]` or `list[list[elem_type]]`) from the table."""
         if (self.prefix + key + "/length") not in self.data:
             return default_value
