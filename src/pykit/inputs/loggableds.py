@@ -38,6 +38,21 @@ _POVS_BUF = hal.JoystickPOVs()
 _BUTTONS_BUF = hal.JoystickButtons()
 _TOUCHPADS_BUF = hal.JoystickTouchpads()
 
+_UINT64_SIGN_BIT = 1 << 63
+_UINT64_MOD = 1 << 64
+_UINT64_MASK = _UINT64_MOD - 1
+
+
+def _uint64_to_int64(value: int) -> int:
+    """Packs an unsigned 64-bit bitmask into signed int64 range for log/NT4 storage."""
+    masked = value & _UINT64_MASK
+    return masked - _UINT64_MOD if masked >= _UINT64_SIGN_BIT else masked
+
+
+def _int64_to_uint64(value: int) -> int:
+    """Restores a signed int64 bitmask back to unsigned 64-bit for HAL."""
+    return value & _UINT64_MASK
+
 
 class LoggedDriverStation:
     """Logs and replays 2027 Driver Station, OpMode, and SDL joystick state."""
@@ -98,8 +113,10 @@ class LoggedDriverStation:
                 port, _AXES_BUF, _POVS_BUF, _BUTTONS_BUF, _TOUCHPADS_BUF
             )
 
-            table.put(pref + "ButtonsAvailable", _BUTTONS_BUF.available)
-            table.put(pref + "ButtonValues", _BUTTONS_BUF.buttons)
+            table.put(
+                pref + "ButtonsAvailable", _uint64_to_int64(_BUTTONS_BUF.available)
+            )
+            table.put(pref + "ButtonValues", _uint64_to_int64(_BUTTONS_BUF.buttons))
 
             povs_avail = _POVS_BUF.available
             pov_count = povs_avail.bit_length()
@@ -185,10 +202,12 @@ class LoggedDriverStation:
                     port, table.get_integer(pref + "SupportedOutputs", 0)
                 )
 
-            buttons_avail = table.get_integer(pref + "ButtonsAvailable", 0)
+            buttons_avail = _int64_to_uint64(
+                table.get_integer(pref + "ButtonsAvailable", 0)
+            )
             DriverStationSim.set_joystick_buttons_available(port, buttons_avail)
             hsim.set_joystick_buttons_value(
-                port, table.get_integer(pref + "ButtonValues", 0)
+                port, _int64_to_uint64(table.get_integer(pref + "ButtonValues", 0))
             )
 
             povs_avail = table.get_integer(pref + "POVsAvailable", 0)

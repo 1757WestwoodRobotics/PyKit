@@ -33,6 +33,13 @@ class LoggedSystemStats:
             cls._nt_clients_dirty = True
 
     @classmethod
+    def reset(cls) -> None:
+        """Resets cached NetworkTables listener state for test isolation."""
+        cls.end()
+        cls._last_nt_remote_ids = set()
+        cls._nt_clients_dirty = True
+
+    @classmethod
     def save_to_table(cls, table: LogTable) -> None:
         """Saves SystemCore and NetworkTables diagnostic metrics into `table`."""
         table.put(
