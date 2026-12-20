@@ -9,9 +9,10 @@ import urllib.request
 
 import pytest
 import wpilib
-from wpilib import RobotBase, RobotController
+from wpilib import RobotBase, RobotController, deployinfo
 from wpiutil import Color
 
+from pykit import logtable as _logtable
 from pykit.autolog import autolog, autolog_output, autologgable_output
 
 from pykit.logdatareceiver import LogDataReceiver
@@ -288,6 +289,68 @@ def test_abcs_cannot_be_instantiated_directly():
     with pytest.raises(TypeError):
         # pylint: disable=abstract-class-instantiated
         LogReplaySource()
+
+
+def test_console_recorder_delegates_attributes_and_clears_on_end():
+    _reset_logger()
+    Logger.AdvancedHooks.disable_robot_base_check()
+    Logger.start()
+    wrapped = sys.stdout
+    assert hasattr(wrapped, "isatty")
+    assert hasattr(wrapped, "encoding")
+    assert isinstance(wrapped.isatty(), bool)
+    print("captured line")
+    Logger.end()
+    # Writing to a stale reference after Logger.end() must not buffer into chunks
+    wrapped.write("post-end line\n")
+    assert wrapped.drain() == ""
+    _reset_logger()
+
+
+def test_logger_reset_clears_insert_failure_times():
+    _reset_logger()
+    _logtable._last_insert_failure_times["/RealOutputs/Foo"] = 123.4
+    Logger.reset()
+    assert not _logtable._last_insert_failure_times
+
+
+def test_logger_record_deploy_metadata(monkeypatch):
+    _reset_logger()
+    Logger.AdvancedHooks.disable_robot_base_check()
+    monkeypatch.setattr(
+        deployinfo,
+        "get_deploy_data",
+        lambda: {
+            "deploy-host": "build-box",
+            "deploy-user": "ci",
+            "deploy-date": "2026-12-20",
+            "code-path": "/home/lvuser/py",
+            "git-hash": "abc123",
+            "git-branch": "main",
+            "git-desc": "v1.0.0",
+        },
+    )
+    receiver = MockReceiver()
+    Logger.add_data_receiver(receiver)
+    Logger.record_deploy_metadata()
+    Logger.start()
+    Logger.periodic_after_user()
+    Logger.end()
+
+    frame = receiver.received_tables[0]
+    assert frame.get_string("RealMetadata/Deploy Host", "") == "build-box"
+    assert frame.get_string("RealMetadata/Deploy User", "") == "ci"
+    assert frame.get_string("RealMetadata/Deploy Date", "") == "2026-12-20"
+    assert frame.get_string("RealMetadata/Code Path", "") == "/home/lvuser/py"
+    assert frame.get_string("RealMetadata/Git Hash", "") == "abc123"
+    assert frame.get_string("RealMetadata/Git Branch", "") == "main"
+    assert frame.get_string("RealMetadata/Git Description", "") == "v1.0.0"
+
+    _reset_logger()
+    monkeypatch.setattr(deployinfo, "get_deploy_data", lambda: None)
+    Logger.record_deploy_metadata()
+    assert not Logger.metadata
+    _reset_logger()
 
 
 def test_receiver_thread_duplicate_names_faults_and_exception_isolation():
