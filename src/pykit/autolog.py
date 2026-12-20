@@ -391,10 +391,31 @@ def _read_spec_from_table(
     return result
 
 
-def autolog(cls=None, /):
+def _is_2d_or_bytes_spec(specs: tuple[_TypeSpec, ...]) -> bool:
+    return (
+        len(specs) == 1
+        and specs[0].origin in (list, tuple)
+        and (specs[0].nested_origin in (list, tuple) or specs[0].elem_type is bytes)
+    )
+
+
+_ClsT = typing.TypeVar("_ClsT", bound=type[typing.Any])
+
+
+@typing.overload
+def autolog(cls: _ClsT, /) -> _ClsT: ...
+
+
+@typing.overload
+def autolog(cls: None = None, /) -> typing.Callable[[_ClsT], _ClsT]: ...
+
+
+def autolog(
+    cls: typing.Optional[_ClsT] = None, /
+) -> typing.Union[_ClsT, typing.Callable[[_ClsT], _ClsT]]:
     """Class decorator generating `to_log` and `from_log` methods for a dataclass."""
 
-    def wrap(clS):
+    def wrap(clS: _ClsT) -> _ClsT:
         resolved_hints = typing.get_type_hints(clS)
         fields = dataclasses.fields(clS)
         field_specs: list[tuple[str, str, bool, tuple[_TypeSpec, ...]]] = []
@@ -412,16 +433,22 @@ def autolog(cls=None, /):
             specs = tuple(_TypeSpec(t) for t in candidate_types)
             field_specs.append((field.name, "/" + field.name, allows_none, specs))
 
-        def to_log(self, table: LogTable, prefix: str) -> None:
-            for name, key_suffix, _, _ in field_specs:
+        def to_log(self: typing.Any, table: LogTable, prefix: str) -> None:
+            for name, key_suffix, _, specs in field_specs:
                 value = getattr(self, name)
                 field_prefix = prefix + key_suffix
                 if hasattr(value, "to_log"):
                     value.to_log(table, field_prefix)
                 else:
                     table.put(field_prefix, value)
+                    if (
+                        isinstance(value, (list, tuple))
+                        and len(value) == 0
+                        and _is_2d_or_bytes_spec(specs)
+                    ):
+                        table.put(f"{field_prefix}/length", 0)
 
-        def from_log(self, table: LogTable, prefix: str) -> None:
+        def from_log(self: typing.Any, table: LogTable, prefix: str) -> None:
             for name, key_suffix, allows_none, specs in field_specs:
                 field_prefix = prefix + key_suffix
                 full_key = f"{table.prefix}{field_prefix}"
@@ -447,14 +474,7 @@ def autolog(cls=None, /):
                     value.from_log(table, field_prefix)
                     continue
 
-                if (
-                    len(specs) == 1
-                    and specs[0].origin in (list, tuple)
-                    and (
-                        specs[0].nested_origin in (list, tuple)
-                        or specs[0].elem_type is bytes
-                    )
-                ):
+                if _is_2d_or_bytes_spec(specs):
                     length_val = table.data.get(f"{full_key}/length")
                     if length_val is not None:
                         new_value = _read_spec_from_table(
@@ -462,6 +482,12 @@ def autolog(cls=None, /):
                         )
                         if new_value is not None:
                             setattr(self, name, new_value)
+                    elif (
+                        full_key in table.data
+                        and isinstance(table.data[full_key].value, list)
+                        and len(table.data[full_key].value) == 0
+                    ):
+                        setattr(self, name, () if specs[0].origin is tuple else [])
                     elif allows_none:
                         setattr(self, name, None)
                     continue
@@ -490,7 +516,7 @@ def autolog(cls=None, /):
 
         orig_init = clS.__init__
 
-        def __init__(self, *args, **kwargs) -> None:
+        def __init__(self: typing.Any, *args: typing.Any, **kwargs: typing.Any) -> None:
             orig_init(self, *args, **kwargs)
             AutoLogInputManager.register_class(self)
 
