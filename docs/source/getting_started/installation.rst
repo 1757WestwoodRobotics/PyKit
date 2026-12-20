@@ -31,7 +31,7 @@ Migrating an Existing Robot Project
 1. Switch the Robot Base Class
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Replace ``wpilib.TimedRobot`` with :class:`~pykit.loggedrobot.LoggedRobot` (or ``wpilib.opmode.OpModeRobot`` with :class:`~pykit.loggedopmoderobot.LoggedOpModeRobot`), and use ``wpilib.RobotBase.main`` as the entry point:
+Replace ``wpilib.TimedRobot`` with :class:`~pykit.loggedrobot.LoggedRobot` (or ``wpilib.OpModeRobot`` with :class:`~pykit.loggedopmoderobot.LoggedOpModeRobot`), and use ``wpilib.RobotBase.main`` as the entry point:
 
 .. code-block:: python
 
