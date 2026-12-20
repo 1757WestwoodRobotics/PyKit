@@ -273,3 +273,12 @@ def test_logger_reset_clears_autolog_registries():
         assert not any(k.endswith("/val") for k in all_keys)
     finally:
         _reset_logger()
+
+
+def test_abcs_cannot_be_instantiated_directly():
+    with pytest.raises(TypeError):
+        # pylint: disable=abstract-class-instantiated
+        LogDataReceiver()
+    with pytest.raises(TypeError):
+        # pylint: disable=abstract-class-instantiated
+        LogReplaySource()

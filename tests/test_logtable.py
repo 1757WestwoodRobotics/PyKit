@@ -83,7 +83,12 @@ def test_logtable_clone_and_io_traits():
 
     cloned.put("NewKey", "Val")
     assert "NewKey" not in original.get_all(False)
-    assert LogDataReceiver().get_file_fault() is False
+
+    class _DummyReceiver(LogDataReceiver):
+        def put_table(self, table: LogTable) -> None:
+            pass
+
+    assert _DummyReceiver().get_file_fault() is False
     assert LogReplaySource.timestamp_key == "/Timestamp"
 
 
