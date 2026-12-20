@@ -57,28 +57,28 @@ class Robot(LoggedRobot):
     def robot_periodic(self) -> None:
         pass
 
-    def disabled_init(self) -> None:
+    def disabled_start(self) -> None:
         pass
 
     def disabled_periodic(self) -> None:
         pass
 
-    def autonomous_init(self) -> None:
+    def autonomous_start(self) -> None:
         pass
 
     def autonomous_periodic(self) -> None:
         pass
 
-    def teleop_init(self) -> None:
+    def teleop_start(self) -> None:
         pass
 
     def teleop_periodic(self) -> None:
         pass
 
-    def test_init(self) -> None:
+    def utility_start(self) -> None:
         pass
 
-    def test_periodic(self) -> None:
+    def utility_periodic(self) -> None:
         pass
 
     def simulation_start(self) -> None:
