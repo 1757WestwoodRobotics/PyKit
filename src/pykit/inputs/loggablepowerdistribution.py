@@ -56,6 +56,11 @@ class LoggedPowerDistribution:
         """Returns the singleton instance if configured."""
         return cls.instance
 
+    @classmethod
+    def reset(cls) -> None:
+        """Clears the singleton instance for test isolation."""
+        cls.instance = None
+
     def save_to_table(self, table: LogTable) -> None:
         """Logs power distribution voltages, currents, energy, and faults into `table`."""
         if self.distribution is None:
@@ -64,12 +69,12 @@ class LoggedPowerDistribution:
         try:
             dist = self.distribution
             num_channels = dist.get_num_channels()
-            table.put("Temperature", dist.get_temperature())
-            table.put("Voltage", dist.get_voltage())
-            table.put("ChannelCurrent", dist.get_all_currents())
-            table.put("TotalCurrent", dist.get_total_current())
-            table.put("TotalPower", dist.get_total_power())
-            table.put("TotalEnergy", dist.get_total_energy())
+            table.put("Temperature", dist.get_temperature(), unit="celsius")
+            table.put("Voltage", dist.get_voltage(), unit="volts")
+            table.put("ChannelCurrent", dist.get_all_currents(), unit="amps")
+            table.put("TotalCurrent", dist.get_total_current(), unit="amps")
+            table.put("TotalPower", dist.get_total_power(), unit="watts")
+            table.put("TotalEnergy", dist.get_total_energy(), unit="joules")
             table.put("ChannelCount", num_channels)
             table.put("Faults", _encode_faults(dist.get_faults(), num_channels))
             table.put(

@@ -88,3 +88,27 @@ def test_driverstation_touchpads_roundtrip_and_zeroing():
     empty_table.put("DSAttached", True)
     LoggedDriverStation.load_from_table(empty_table)
     assert DriverStationBackend.get_stick_touchpad_finger_available(0, 0, 0) is False
+
+
+def test_driverstation_uint64_buttons_bit63():
+    DriverStationSim.reset_data()
+    RobotState.observe_user_program_starting()
+    high_bit_mask = (1 << 63) | (1 << 0)
+    avail_mask = 0xFFFF_FFFF_FFFF_FFFF
+    DriverStationSim.set_joystick_buttons_available(0, avail_mask)
+    hsim.set_joystick_buttons_value(0, high_bit_mask)
+    DriverStationSim.notify_new_data()
+
+    table = LogTable(2_000_000, "/")
+    LoggedDriverStation.save_to_table(table)
+
+    logged_buttons = table.get_integer("Joystick0/ButtonValues", 0)
+    logged_avail = table.get_integer("Joystick0/ButtonsAvailable", 0)
+    assert -(1 << 63) <= logged_buttons < (1 << 63)
+    assert -(1 << 63) <= logged_avail < (1 << 63)
+
+    DriverStationSim.reset_data()
+    DriverStationSim.notify_new_data()
+    LoggedDriverStation.load_from_table(table)
+
+    assert DriverStationBackend.get_stick_buttons(0) == high_bit_mask
