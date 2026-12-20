@@ -1,3 +1,5 @@
+import threading
+
 import hal
 import pytest
 
@@ -119,4 +121,72 @@ def test_logged_opmode_robot_start_competition_drains_logger(use_timing: bool):
         receiver.tables[-1].get_double("RealOutputs/LoggedOpModeRobot/UserCodeMS", -1.0)
         >= 0.0
     )
+    Logger.reset()
+
+
+def test_logged_robot_logs_exception_and_ends_logger():
+    Logger.end()
+    Logger.reset()
+    hal.initialize()
+
+    class _ExplodingRobot(LoggedRobot):
+        def __init__(self, receiver: LogDataReceiver):
+            super().__init__(0.005)
+            self.set_use_timing(False)
+            Logger.add_data_receiver(receiver)
+            Logger.start()
+
+        def robot_periodic(self) -> None:
+            raise ValueError("boom in periodic")
+
+    receiver = _RecordingReceiver()
+    robot = _ExplodingRobot(receiver)
+    with pytest.raises(ValueError, match="boom in periodic"):
+        robot.start_competition()
+
+    robot.end_competition()
+    assert Logger.running is False
+    assert receiver.ended is True
+    assert any(
+        "boom in periodic" in t.get_string("RealOutputs/Console", "")
+        for t in receiver.tables
+    )
+    Logger.reset()
+
+
+def test_logged_opmode_robot_auto_discover_true():
+    Logger.end()
+    Logger.reset()
+    hal.initialize()
+
+    robot = LoggedOpModeRobot(0.02, auto_discover=True)
+    assert robot.use_timing is True
+    robot.end_competition()
+
+
+def test_logged_robot_concurrent_end_competition_no_race():
+    Logger.end()
+    Logger.reset()
+    hal.initialize()
+
+    class _TimedRobot(LoggedRobot):
+        def __init__(self):
+            super().__init__(0.02)
+            self.entered = threading.Event()
+            Logger.start()
+
+        def robot_periodic(self) -> None:
+            self.entered.set()
+
+    robot = _TimedRobot()
+
+    def _stopper() -> None:
+        robot.entered.wait(timeout=2.0)
+        robot.end_competition()
+
+    stopper = threading.Thread(target=_stopper, daemon=True)
+    stopper.start()
+    robot.start_competition()
+    stopper.join(timeout=2.0)
+    assert Logger.running is False
     Logger.reset()
