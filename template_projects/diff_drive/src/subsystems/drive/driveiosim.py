@@ -53,7 +53,7 @@ class DriveIOSim(DriveIO):
             self.sim.get_left_velocity() / driveconstants.kWheelRadius
         )
         inputs.leftAppliedVolts = self.leftAppliedVolts
-        inputs.leftCurrentAmps = [self.sim.get_left_current_draw()]
+        inputs.leftCurrentAmps = [self.sim.get_left_motor_current()]
 
         inputs.rightPositionRad = (
             self.sim.get_right_position() / driveconstants.kWheelRadius
@@ -62,7 +62,7 @@ class DriveIOSim(DriveIO):
             self.sim.get_right_velocity() / driveconstants.kWheelRadius
         )
         inputs.rightAppliedVolts = self.rightAppliedVolts
-        inputs.rightCurrentAmps = [self.sim.get_right_current_draw()]
+        inputs.rightCurrentAmps = [self.sim.get_right_motor_current()]
 
     def setVoltage(self, leftVolts: float, rightVolts: float) -> None:
         self.closedLoop = False

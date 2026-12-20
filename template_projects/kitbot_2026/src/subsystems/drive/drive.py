@@ -3,7 +3,7 @@ from commands2 import Subsystem
 from commands2.sysid import SysIdRoutine
 from pykit.autolog import autolog_output, autologgable_output
 from pykit.logger import Logger
-from wpilib import Alliance, DriverStationBackend
+from wpilib import Alliance, MatchState
 from wpimath import (
     ChassisVelocities,
     DifferentialDriveKinematics,
@@ -30,10 +30,10 @@ try:
 
     HAS_PATHPLANNER = True
 except ImportError:
-    AutoBuilder = None  # type: ignore[assignment]
-    DriveFeedforwards = Any  # type: ignore[misc, assignment]
-    PPLTVController = None  # type: ignore[assignment]
-    PathPlannerLogging = None  # type: ignore[assignment]
+    AutoBuilder = None
+    DriveFeedforwards = Any
+    PPLTVController = None
+    PathPlannerLogging = None
     HAS_PATHPLANNER = False
 
 
@@ -77,7 +77,7 @@ class Drive(Subsystem):
                     constants.kRobotPeriod, driveconstants.kMaxSpeedMetersPerSecond
                 ),
                 driveconstants.kPPConfig,
-                lambda: DriverStationBackend.get_alliance() == Alliance.RED,
+                lambda: MatchState.get_alliance() == Alliance.RED,
                 self,
             )
 
