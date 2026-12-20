@@ -1,3 +1,4 @@
+import json
 from typing import Iterator, Optional, TypeVar
 
 from wpilog import DataLogReader, DataLogRecord
@@ -18,14 +19,16 @@ def _safe_next(val: Iterator[T]) -> Optional[T]:
 
 
 def _parse_unit(metadata: str) -> Optional[str]:
-    marker = '"unit":"'
-    idx = metadata.find(marker)
-    if idx == -1:
+    if not metadata:
         return None
-    start_idx = idx + len(marker)
-    end_idx = metadata.find('"', start_idx)
-    if end_idx != -1:
-        return metadata[start_idx:end_idx]
+    try:
+        parsed = json.loads(metadata)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(parsed, dict):
+        unit = parsed.get("unit")
+        if isinstance(unit, str):
+            return unit
     return None
 
 

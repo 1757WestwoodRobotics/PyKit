@@ -1,7 +1,10 @@
 import datetime
 from enum import Enum
+import json
+import math
 import os
 import random
+import re
 from tempfile import gettempdir
 from typing import Any, Optional
 
@@ -21,6 +24,24 @@ _SENTINEL = object()
 _TIMESTAMP_UPDATE_DELAY_NS = 5_000_000_000
 _MOUNT_CHECK_PERIOD_NS = 250_000_000
 _MOUNT_TIMEOUT_NS = 15_000_000_000
+
+
+def _values_equal(a: Any, b: Any) -> bool:
+    if b is _SENTINEL or isinstance(a, bool) != isinstance(b, bool):
+        return False
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_values_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, float) and isinstance(b, float):
+        return (math.isnan(a) and math.isnan(b)) or a == b
+    return bool(a == b)
+
+
+def _format_unit_metadata(unit: str) -> str:
+    return json.dumps({"source": "PyKit", "unit": unit}, separators=(",", ":"))
+
+
+def _sanitize_event_name(event_name: str) -> str:
+    return re.sub(r"[^a-z0-9_-]+", "_", event_name.lower()).strip("_")
 
 
 class AdvantageScopeOpenBehavior(Enum):
@@ -134,7 +155,7 @@ class WPILOGWriter(LogDataReceiver):
         self.timestamp_id = self.log.start(
             self.timestamp_key,
             LogValue.LoggableType.INTEGER.get_wpilog_type(),
-            wpilogconstants.entry_metadata_units.replace("$UNITSTR", "nanoseconds"),
+            _format_unit_metadata("nanoseconds"),
             0,
         )
         self._append_dispatch = (
@@ -242,21 +263,33 @@ class WPILOGWriter(LogDataReceiver):
             filename += self._log_date.strftime("%Y%m%d_%H%M%S")
         else:
             filename += self.random_identifier
-        event_name = table.get("DriverStation/EventName", "").lower().replace(" ", "_")
+        event_name = _sanitize_event_name(
+            table.get_string("DriverStation/EventName", "")
+        )
         if event_name:
             filename += f"_{event_name}"
         if self._log_match_text:
             filename += f"_{self._log_match_text}"
+        base_stem = filename
         filename += ".wpilog"
 
         if self.filename != filename and self.is_open:
             old_path = os.path.join(self.folder, self.filename)
-            new_path = os.path.join(self.folder, filename)
-            try:
-                os.rename(old_path, new_path)
-                self.filename = filename
-            except OSError:
-                pass
+            candidate = filename
+            new_path = os.path.join(self.folder, candidate)
+            suffix = 1
+            while os.path.exists(new_path):
+                candidate = f"{base_stem}_{suffix}.wpilog"
+                new_path = os.path.join(self.folder, candidate)
+                if candidate == self.filename:
+                    break
+                suffix += 1
+            if candidate != self.filename:
+                try:
+                    os.rename(old_path, new_path)
+                    self.filename = candidate
+                except OSError:
+                    pass
 
     def put_table(self, table: LogTable) -> None:
         """Serializes changed entries from `table` into the `.wpilog` file."""
@@ -301,9 +334,7 @@ class WPILOGWriter(LogDataReceiver):
                 metadata = (
                     wpilogconstants.entry_metadata
                     if field_unit is None
-                    else wpilogconstants.entry_metadata_units.replace(
-                        "$UNITSTR", field_unit
-                    )
+                    else _format_unit_metadata(field_unit)
                 )
                 entry_id = self.log.start(
                     key,
@@ -320,7 +351,7 @@ class WPILOGWriter(LogDataReceiver):
                 dispatch[field_type.value](entry_id, val, timestamp)
             else:
                 old_val = last_values.get(key, _SENTINEL)
-                if val != old_val:
+                if not _values_equal(val, old_val):
                     if field_type != entry_types[key]:
                         print(
                             f"[WPILOGWriter] Type of {key} changed from "
@@ -333,9 +364,7 @@ class WPILOGWriter(LogDataReceiver):
                     if field_unit is not None and entry_units.get(key) != field_unit:
                         self.log.set_metadata(
                             entry_id,
-                            wpilogconstants.entry_metadata_units.replace(
-                                "$UNITSTR", field_unit
-                            ),
+                            _format_unit_metadata(field_unit),
                             timestamp,
                         )
                         entry_units[key] = field_unit

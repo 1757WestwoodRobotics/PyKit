@@ -8,7 +8,7 @@ from wpilib import RobotBase
 from pykit.logtable import LogTable
 from pykit.wpilog.usbdriveutil import USBDriveUtil
 from pykit.wpilog.wpilogconstants import extra_header
-from pykit.wpilog.wpilogreader import WPILOGReader
+from pykit.wpilog.wpilogreader import WPILOGReader, _parse_unit
 from pykit.wpilog.wpilogwriter import AdvantageScopeOpenBehavior, WPILOGWriter
 
 
@@ -114,3 +114,110 @@ def test_wpilog_writer_detects_in_place_list_mutation():
         assert read_table.get_double_array("Speeds", []) == [1.0, 2.0]
         assert reader.update_table(read_table) is True
         assert read_table.get_double_array("Speeds", []) == [5.0, 2.0]
+
+
+def test_wpilog_writer_nan_and_bool_int_type_change(capsys):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_path = str(Path(tmpdir) / "nan_bool_int.wpilog")
+        writer = WPILOGWriter(log_path).with_advantage_scope_open_behavior(
+            AdvantageScopeOpenBehavior.NEVER
+        )
+        writer.start()
+
+        t1 = LogTable(1_000_000_000, "/")
+        t1.put("NaNVal", float("nan"))
+        t1.put("NaNArr", [1.0, float("nan")])
+        t1.put("FlagOrInt", 0)
+        writer.put_table(t1)
+
+        t2 = LogTable(2_000_000_000, "/")
+        t2.put("NaNVal", float("nan"))
+        t2.put("NaNArr", [1.0, float("nan")])
+        t2.put("FlagOrInt", False)
+        writer.put_table(t2)
+        writer.close()
+
+        captured = capsys.readouterr()
+        assert "Type of /FlagOrInt changed" in captured.out
+
+        raw_reader = wpilog.DataLogReader(log_path)
+        entry_names: dict[int, str] = {}
+        counts: dict[str, int] = {}
+        for rec in raw_reader:
+            if rec.is_start():
+                sd = rec.get_start_data()
+                entry_names[sd.entry] = sd.name
+            elif not rec.is_control():
+                name = entry_names.get(rec.get_entry(), "")
+                counts[name] = counts.get(name, 0) + 1
+
+        assert counts["/NaNVal"] == 1
+        assert counts["/NaNArr"] == 1
+        assert counts["/FlagOrInt"] == 1
+
+
+def test_wpilog_json_unit_metadata_roundtrip():
+    assert _parse_unit('{"source": "PyKit", "unit": "m/s"}') == "m/s"
+    assert _parse_unit('{"source":"PyKit"}') is None
+    assert _parse_unit("not json") is None
+
+    special_unit = 'deg"s\\sec'
+    updated_unit = "rad / s"
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_path = str(Path(tmpdir) / "units.wpilog")
+        writer = WPILOGWriter(log_path).with_advantage_scope_open_behavior(
+            AdvantageScopeOpenBehavior.NEVER
+        )
+        writer.start()
+
+        t1 = LogTable(1_000_000_000, "/")
+        t1.put("AngleRate", 1.25, unit=special_unit)
+        writer.put_table(t1)
+
+        t2 = LogTable(2_000_000_000, "/")
+        t2.put("AngleRate", 2.5, unit=updated_unit)
+        writer.put_table(t2)
+        writer.close()
+
+        reader = WPILOGReader(log_path)
+        reader.start()
+        read_table = LogTable(0, "/")
+        assert reader.update_table(read_table) is True
+        assert read_table.get_all(False)["/AngleRate"].unit == special_unit
+        assert reader.update_table(read_table) is True
+        assert read_table.get_all(False)["/AngleRate"].unit == updated_unit
+
+
+def test_wpilog_auto_rename_sanitizes_event_and_avoids_collision():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        writer = WPILOGWriter(tmpdir).with_advantage_scope_open_behavior(
+            AdvantageScopeOpenBehavior.NEVER
+        )
+        writer.start()
+
+        t1 = LogTable(1_000_000_000, "/")
+        t1.put("DriverStation/EventName", "Week 1 / District: Event")
+        writer.put_table(t1)
+        first_name = writer.filename
+        assert "/" not in first_name
+        assert ":" not in first_name
+        assert "week_1_district_event" in first_name
+
+        # Create a second writer that would collide on the same target name
+        writer2 = WPILOGWriter(tmpdir).with_advantage_scope_open_behavior(
+            AdvantageScopeOpenBehavior.NEVER
+        )
+        writer2.random_identifier = writer.random_identifier
+        writer2.start()
+        writer2._log_date = writer._log_date
+        t2 = LogTable(2_000_000_000, "/")
+        t2.put("DriverStation/EventName", "Week 1 / District: Event")
+        writer2.put_table(t2)
+
+        assert writer2.filename != first_name
+        assert writer2.filename.endswith("_1.wpilog")
+        assert Path(tmpdir, first_name).exists()
+        assert Path(tmpdir, writer2.filename).exists()
+
+        writer.close()
+        writer2.close()
