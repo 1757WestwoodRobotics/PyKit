@@ -1,7 +1,9 @@
+from abc import ABC, abstractmethod
+
 from pykit.logtable import LogTable
 
 
-class LogDataReceiver:
+class LogDataReceiver(ABC):
     """Abstract base class for PyKit logging backends (data receivers)."""
 
     timestamp_key: str = "/Timestamp"
@@ -12,6 +14,7 @@ class LogDataReceiver:
     def end(self) -> None:
         """Called when logging stops."""
 
+    @abstractmethod
     def put_table(self, table: LogTable) -> None:
         """Processes and outputs a frame `LogTable`."""
 
