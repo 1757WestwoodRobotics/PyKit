@@ -14,6 +14,7 @@ from pykit.logdatareceiver import LogDataReceiver
 from pykit.logger import Logger
 from pykit.logreplaysource import LogReplaySource
 from pykit.logtable import LogTable
+from pykit.receiverthread import RECEIVER_QUEUE_CAPACITY, ReceiverThread
 
 
 class MockReceiver(LogDataReceiver):
@@ -282,3 +283,60 @@ def test_abcs_cannot_be_instantiated_directly():
     with pytest.raises(TypeError):
         # pylint: disable=abstract-class-instantiated
         LogReplaySource()
+
+
+def test_receiver_thread_duplicate_names_faults_and_exception_isolation():
+    class _FailingReceiver(LogDataReceiver):
+        def start(self) -> None:
+            raise RuntimeError("start boom")
+
+        def put_table(self, table: LogTable) -> None:
+            raise RuntimeError("put boom")
+
+        def end(self) -> None:
+            raise RuntimeError("end boom")
+
+        def get_file_fault(self) -> bool:
+            return True
+
+    rec1 = MockReceiver()
+    rec2 = MockReceiver()
+    failing = _FailingReceiver()
+    rt = ReceiverThread([rec1, rec2, failing])
+    assert rt.get_file_fault() is True  # not started yet
+    assert rt._receiver_names == [
+        "MockReceiver",
+        "MockReceiver(1)",
+        "_FailingReceiver",
+    ]
+
+    rt.start()
+    assert rt.get_file_fault() is True  # failing reports file fault
+    table = LogTable(100)
+    assert rt.enqueue(table, blocking=True) is True
+    rt.shutdown_and_join(timeout=2.0)
+
+    assert rec1.started and rec2.started
+    assert len(rec1.received_tables) == 1
+    assert len(rec2.received_tables) == 1
+    assert rec1.ended and rec2.ended
+
+
+def test_receiver_thread_bounded_shutdown_when_queue_full():
+    gate = threading.Event()
+    blocked = MockReceiver(gate=gate)
+    rt = ReceiverThread([blocked])
+    rt.start()
+    try:
+        # Fill queue completely so _queue.put(_STOP) would have hung
+        rt.enqueue(LogTable(1), blocking=True)
+        for i in range(RECEIVER_QUEUE_CAPACITY):
+            rt.enqueue(LogTable(i + 2), blocking=False)
+        rt.shutdown_and_join(timeout=0.05)
+        # Should return within timeout without hanging
+        assert rt._is_started is False
+    finally:
+        gate.set()
+        if rt._thread is not None:
+            rt._thread.join(timeout=1.0)
+
