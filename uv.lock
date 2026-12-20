@@ -332,7 +332,7 @@ wheels = [
 
 [[package]]
 name = "robotpy-pykit"
-version = "1.0.5"
+version = "2027.0.0a1"
 source = { editable = "." }
 dependencies = [
     { name = "pyntcore" },
