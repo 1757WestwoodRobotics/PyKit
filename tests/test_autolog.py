@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Union
 
 from wpimath import Pose2d, Rotation2d
 from wpiutil import Color, Color8Bit
@@ -184,3 +184,101 @@ def test_autolog_output_manager_does_not_double_publish_nested_subsystem():
 
     assert table.get_double("Child/Value", 0.0) == 4.2
     assert parent.child.calls == 1
+
+
+def test_autolog_optional_primitives_presence_and_reset():
+    @autolog
+    @dataclass
+    class OptionalPrimitives:
+        opt_bool: Optional[bool] = None
+        opt_int: Optional[int] = None
+        opt_float: float | None = None
+        opt_str: str | None = None
+
+    empty_table = LogTable(1_000_000, "/")
+    target = OptionalPrimitives()
+    target.from_log(empty_table, "/Inputs")  # pylint: disable=no-member
+    assert target.opt_bool is None
+    assert target.opt_int is None
+    assert target.opt_float is None
+    assert target.opt_str is None
+
+    populated = OptionalPrimitives(
+        opt_bool=True, opt_int=42, opt_float=3.5, opt_str="hi"
+    )
+    populated_table = LogTable(2_000_000, "/")
+    populated.to_log(populated_table, "/Inputs")  # pylint: disable=no-member
+    target.from_log(populated_table, "/Inputs")  # pylint: disable=no-member
+    assert target.opt_bool is True
+    assert target.opt_int == 42
+    assert target.opt_float == 3.5
+    assert target.opt_str == "hi"
+
+    # Becoming None (absent from table.data) must reset non-None fields back to None
+    target.from_log(empty_table, "/Inputs")  # pylint: disable=no-member
+    assert target.opt_bool is None
+    assert target.opt_int is None
+    assert target.opt_float is None
+    assert target.opt_str is None
+
+
+def test_autolog_multi_type_union():
+    @autolog
+    @dataclass
+    class UnionInputs:
+        num: int | float = 0
+        mixed: Union[int, str, None] = None
+        color_or_text: Color | str = ""
+
+    # int variant
+    t1 = LogTable(1_000_000, "/")
+    src = UnionInputs(num=7, mixed=99, color_or_text=Color.RED)
+    src.to_log(t1, "/Inputs")  # pylint: disable=no-member
+
+    dst = UnionInputs(num=0.0, mixed="old", color_or_text="old")
+    dst.from_log(t1, "/Inputs")  # pylint: disable=no-member
+    assert dst.num == 7 and isinstance(dst.num, int)
+    assert dst.mixed == 99 and isinstance(dst.mixed, int)
+    assert isinstance(dst.color_or_text, Color)
+    assert dst.color_or_text.hex_string() == Color.RED.hex_string()
+
+    # float / str / None variants
+    t2 = LogTable(2_000_000, "/")
+    src2 = UnionInputs(num=2.5, mixed="hello", color_or_text="plain")
+    src2.to_log(t2, "/Inputs")  # pylint: disable=no-member
+    dst.from_log(t2, "/Inputs")  # pylint: disable=no-member
+    assert dst.num == 2.5 and isinstance(dst.num, float)
+    assert dst.mixed == "hello"
+    assert dst.color_or_text == "plain"
+
+    t3 = LogTable(3_000_000, "/")
+    src3 = UnionInputs(num=1, mixed=None, color_or_text="x")
+    src3.to_log(t3, "/Inputs")  # pylint: disable=no-member
+    dst.from_log(t3, "/Inputs")  # pylint: disable=no-member
+    assert dst.mixed is None
+
+
+def test_autolog_nested_none_field():
+    @autolog
+    @dataclass
+    class ParentWithOptionalNested:
+        sub: SubSystemInputs | None = None
+
+    table = LogTable(1_000_000, "/")
+    src = ParentWithOptionalNested(
+        sub=SubSystemInputs(sensor_val=77.7, active=False, mode=RobotMode.AUTO)
+    )
+    src.to_log(table, "/Inputs")  # pylint: disable=no-member
+
+    dst = ParentWithOptionalNested(sub=None)
+    dst.from_log(table, "/Inputs")  # pylint: disable=no-member
+    assert dst.sub is not None
+    assert dst.sub.sensor_val == 77.7
+    assert dst.sub.active is False
+    assert dst.sub.mode == RobotMode.AUTO
+
+    # Reset back to None when absent in log
+    empty_table = LogTable(2_000_000, "/")
+    dst.from_log(empty_table, "/Inputs")  # pylint: disable=no-member
+    assert dst.sub is None
+
