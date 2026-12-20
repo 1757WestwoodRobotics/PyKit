@@ -4,7 +4,7 @@ import inspect
 from types import NoneType, UnionType
 import typing
 
-from wpiutil import Color, Color8Bit
+from wpiutil import Color, Color8Bit, wpistruct
 
 from pykit.logtable import LogTable
 from pykit.logvalue import LogValue
@@ -221,47 +221,174 @@ def autologgable_output(cls):
     return cls
 
 
+class _TypeSpec:
+    __slots__ = (
+        "field_type",
+        "origin",
+        "elem_type",
+        "nested_origin",
+        "nested_elem",
+        "is_enum",
+        "is_struct",
+        "is_autolog",
+    )
+
+    def __init__(self, field_type: typing.Any) -> None:
+        self.field_type = field_type
+        self.origin = typing.get_origin(field_type)
+        self.elem_type: typing.Any = None
+        self.nested_origin: typing.Any = None
+        self.nested_elem: typing.Any = None
+        if self.origin in (list, tuple):
+            args = typing.get_args(field_type)
+            self.elem_type = args[0] if args else float
+            self.nested_origin = typing.get_origin(self.elem_type)
+            if self.nested_origin in (list, tuple):
+                nested_args = typing.get_args(self.elem_type)
+                self.nested_elem = nested_args[0] if nested_args else float
+
+        self.is_enum = inspect.isclass(field_type) and (
+            issubclass(field_type, enum.Enum) or hasattr(field_type, "__members__")
+        )
+        self.is_struct = hasattr(field_type, "WPIStruct")
+        self.is_autolog = dataclasses.is_dataclass(field_type) and hasattr(
+            field_type, "from_log"
+        )
+
+
+def _is_enum_type(tp: typing.Any) -> bool:
+    return inspect.isclass(tp) and (
+        issubclass(tp, enum.Enum) or hasattr(tp, "__members__")
+    )
+
+
+def _spec_matches_log_value(spec: _TypeSpec, log_value: LogValue) -> bool:
+    lt = log_value.log_type
+    ft = spec.field_type
+    matched = False
+    if lt == LogValue.LoggableType.BOOLEAN:
+        matched = ft is bool
+    elif lt == LogValue.LoggableType.INTEGER:
+        matched = ft is int
+    elif lt in (LogValue.LoggableType.FLOAT, LogValue.LoggableType.DOUBLE):
+        matched = ft is float
+    elif lt == LogValue.LoggableType.STRING:
+        if spec.is_enum:
+            matched = log_value.value in ft.__members__
+        elif ft in (Color, Color8Bit):
+            matched = isinstance(log_value.value, str) and log_value.value.startswith(
+                "#"
+            )
+        else:
+            matched = ft is str
+    elif lt == LogValue.LoggableType.RAW:
+        if log_value.custom_type.startswith("struct:"):
+            matched = spec.is_struct and wpistruct.get_type_name(
+                ft
+            ) == log_value.custom_type.removeprefix("struct:")
+        else:
+            matched = ft is bytes
+    elif spec.origin in (list, tuple):
+        if lt == LogValue.LoggableType.BOOLEAN_ARRAY:
+            matched = spec.elem_type is bool
+        elif lt == LogValue.LoggableType.INTEGER_ARRAY:
+            matched = spec.elem_type is int
+        elif lt in (
+            LogValue.LoggableType.FLOAT_ARRAY,
+            LogValue.LoggableType.DOUBLE_ARRAY,
+        ):
+            matched = spec.elem_type is float
+        elif lt == LogValue.LoggableType.STRING_ARRAY:
+            matched = (
+                spec.elem_type is str
+                or _is_enum_type(spec.elem_type)
+                or spec.elem_type in (Color, Color8Bit)
+            )
+    return matched
+
+
+def _read_spec_from_table(
+    table: LogTable,
+    field_prefix: str,
+    spec: _TypeSpec,
+    value: typing.Any,
+    log_value: LogValue,
+) -> typing.Any:
+    ft = spec.field_type
+    result: typing.Any = None
+    if spec.origin in (list, tuple):
+        default_seq = list(value) if isinstance(value, (list, tuple)) else []
+        if spec.nested_origin in (list, tuple):
+            raw_rows = table.get_2d(field_prefix, spec.nested_elem, default_seq)
+            if spec.nested_origin is tuple:
+                raw_rows = [tuple(row) for row in raw_rows]
+            result = tuple(raw_rows) if spec.origin is tuple else raw_rows
+        elif spec.elem_type is bytes:
+            raw_bytes_list = table.get_2d(field_prefix, bytes, default_seq)
+            result = tuple(raw_bytes_list) if spec.origin is tuple else raw_bytes_list
+        else:
+            raw_list = table.get_typed_list(field_prefix, spec.elem_type, default_seq)
+            result = tuple(raw_list) if spec.origin is tuple else raw_list
+    elif spec.is_enum:
+        enum_str = table.get_string(field_prefix, "")
+        members = ft.__members__
+        if enum_str in members:
+            result = members[enum_str]
+    elif ft is Color:
+        result = table.get_color(field_prefix, value)
+    elif ft is Color8Bit:
+        result = table.get_color8bit(field_prefix, value)
+    elif ft is bytes:
+        result = table.get_raw(field_prefix, value if isinstance(value, bytes) else b"")
+    elif ft is bool:
+        result = table.get_boolean(
+            field_prefix, value if isinstance(value, bool) else False
+        )
+    elif ft is int:
+        default_int = (
+            value if isinstance(value, int) and not isinstance(value, bool) else 0
+        )
+        result = table.get_integer(field_prefix, default_int)
+    elif ft is float:
+        default_float = (
+            float(value)
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+            else 0.0
+        )
+        if log_value.log_type == LogValue.LoggableType.FLOAT:
+            result = table.get_float(field_prefix, default_float)
+        else:
+            result = table.get_double(field_prefix, default_float)
+    elif ft is str:
+        result = table.get_string(field_prefix, value if isinstance(value, str) else "")
+    elif spec.is_struct:
+        result = table.get_struct(field_prefix, ft, value)
+    return result
+
+
 def autolog(cls=None, /):
     """Class decorator generating `to_log` and `from_log` methods for a dataclass."""
 
     def wrap(clS):
         resolved_hints = typing.get_type_hints(clS)
         fields = dataclasses.fields(clS)
-        field_specs: list[
-            tuple[str, str, typing.Any, typing.Any, typing.Any, typing.Any, typing.Any]
-        ] = []
+        field_specs: list[tuple[str, str, bool, tuple[_TypeSpec, ...]]] = []
         for field in fields:
             field_type = resolved_hints[field.name]
             origin = typing.get_origin(field_type)
+            allows_none = False
+            candidate_types: tuple[typing.Any, ...] = (field_type,)
             if origin in (typing.Union, UnionType):
-                args = [a for a in typing.get_args(field_type) if a is not NoneType]
-                if args:
-                    field_type = args[0]
-                    origin = typing.get_origin(field_type)
-            elem_type = None
-            nested_origin = None
-            nested_elem = None
-            if origin in (list, tuple):
                 args = typing.get_args(field_type)
-                elem_type = args[0] if args else float
-                nested_origin = typing.get_origin(elem_type)
-                if nested_origin in (list, tuple):
-                    nested_args = typing.get_args(elem_type)
-                    nested_elem = nested_args[0] if nested_args else float
-            field_specs.append(
-                (
-                    field.name,
-                    "/" + field.name,
-                    field_type,
-                    origin,
-                    elem_type,
-                    nested_origin,
-                    nested_elem,
-                )
-            )
+                allows_none = NoneType in args
+                non_none = tuple(a for a in args if a is not NoneType)
+                if non_none:
+                    candidate_types = non_none
+            specs = tuple(_TypeSpec(t) for t in candidate_types)
+            field_specs.append((field.name, "/" + field.name, allows_none, specs))
 
         def to_log(self, table: LogTable, prefix: str) -> None:
-            for name, key_suffix, _, _, _, _, _ in field_specs:
+            for name, key_suffix, _, _ in field_specs:
                 value = getattr(self, name)
                 field_prefix = prefix + key_suffix
                 if hasattr(value, "to_log"):
@@ -270,89 +397,71 @@ def autolog(cls=None, /):
                     table.put(field_prefix, value)
 
         def from_log(self, table: LogTable, prefix: str) -> None:
-            for (
-                name,
-                key_suffix,
-                field_type,
-                origin,
-                elem_type,
-                nested_origin,
-                nested_elem,
-            ) in field_specs:
+            for name, key_suffix, allows_none, specs in field_specs:
                 field_prefix = prefix + key_suffix
+                full_key = f"{table.prefix}{field_prefix}"
                 value = getattr(self, name)
-                if hasattr(value, "from_log"):
+
+                autolog_specs = [s for s in specs if s.is_autolog]
+                if autolog_specs:
+                    sub_prefix = f"{full_key}/"
+                    if any(k.startswith(sub_prefix) for k in table.data):
+                        target_cls = autolog_specs[0].field_type
+                        if value is None or not isinstance(value, target_cls):
+                            value = target_cls()
+                        value.from_log(table, field_prefix)
+                        setattr(self, name, value)
+                        continue
+                    if len(specs) == 1:
+                        if allows_none:
+                            setattr(self, name, None)
+                        elif hasattr(value, "from_log"):
+                            value.from_log(table, field_prefix)
+                        continue
+                elif hasattr(value, "from_log"):
                     value.from_log(table, field_prefix)
                     continue
 
-                new_value: typing.Any = None
-                if origin in (list, tuple):
-                    if nested_origin in (list, tuple):
-                        raw_rows = table.get_2d(
-                            field_prefix,
-                            nested_elem,
-                            list(value) if value is not None else [],
-                        )
-                        if nested_origin is tuple:
-                            raw_rows = [tuple(row) for row in raw_rows]
-                        new_value = tuple(raw_rows) if origin is tuple else raw_rows
-                    elif elem_type is bytes:
-                        raw_bytes_list = table.get_2d(
-                            field_prefix,
-                            bytes,
-                            list(value) if value is not None else [],
-                        )
-                        new_value = (
-                            tuple(raw_bytes_list) if origin is tuple else raw_bytes_list
-                        )
-                    else:
-                        raw_list = table.get_typed_list(
-                            field_prefix,
-                            elem_type,
-                            list(value) if value is not None else [],
-                        )
-                        new_value = tuple(raw_list) if origin is tuple else raw_list
-                elif inspect.isclass(field_type) and (
-                    issubclass(field_type, enum.Enum)
-                    or hasattr(field_type, "__members__")
+                if (
+                    len(specs) == 1
+                    and specs[0].origin in (list, tuple)
+                    and (
+                        specs[0].nested_origin in (list, tuple)
+                        or specs[0].elem_type is bytes
+                    )
                 ):
-                    enum_str = table.get_string(field_prefix, "")
-                    members = field_type.__members__
-                    if enum_str in members:
-                        new_value = members[enum_str]
-                elif field_type is Color:
-                    if f"{table.prefix}{field_prefix}" in table.data:
-                        new_value = table.get_color(field_prefix, value)
-                elif field_type is Color8Bit:
-                    if f"{table.prefix}{field_prefix}" in table.data:
-                        new_value = table.get_color8bit(field_prefix, value)
-                elif field_type is bytes:
-                    if f"{table.prefix}{field_prefix}" in table.data:
-                        new_value = table.get_raw(
-                            field_prefix, value if value is not None else b""
+                    length_val = table.data.get(f"{full_key}/length")
+                    if length_val is not None:
+                        new_value = _read_spec_from_table(
+                            table, field_prefix, specs[0], value, length_val
                         )
-                elif field_type is bool:
-                    new_value = table.get_boolean(
-                        field_prefix, value if value is not None else False
-                    )
-                elif field_type is int:
-                    new_value = table.get_integer(
-                        field_prefix, value if value is not None else 0
-                    )
-                elif field_type is float:
-                    new_value = table.get_double(
-                        field_prefix, value if value is not None else 0.0
-                    )
-                elif field_type is str:
-                    new_value = table.get_string(
-                        field_prefix, value if value is not None else ""
-                    )
-                elif hasattr(field_type, "WPIStruct"):
-                    if f"{table.prefix}{field_prefix}" in table.data:
-                        new_value = table.get_struct(field_prefix, field_type, value)
+                        if new_value is not None:
+                            setattr(self, name, new_value)
+                    elif allows_none:
+                        setattr(self, name, None)
+                    continue
 
-                if new_value is not None:
-                    setattr(self, name, new_value)
+                log_value = table.data.get(full_key)
+                if log_value is None:
+                    if allows_none:
+                        setattr(self, name, None)
+                    continue
+
+                matched_spec: _TypeSpec | None = None
+                if len(specs) == 1:
+                    matched_spec = specs[0]
+                else:
+                    for spec in specs:
+                        if _spec_matches_log_value(spec, log_value):
+                            matched_spec = spec
+                            break
+
+                if matched_spec is not None:
+                    new_value = _read_spec_from_table(
+                        table, field_prefix, matched_spec, value, log_value
+                    )
+                    if new_value is not None:
+                        setattr(self, name, new_value)
 
         orig_init = clS.__init__
 
