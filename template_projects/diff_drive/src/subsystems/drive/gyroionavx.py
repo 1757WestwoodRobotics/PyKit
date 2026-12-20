@@ -4,7 +4,7 @@ from constants.math import kRadiansPerDegree
 from subsystems.drive.gyroio import GyroIO
 
 try:
-    from navx import AHRS  # type: ignore[import-not-found]
+    from navx import AHRS
 except ImportError:
     AHRS = None
 

@@ -5,8 +5,8 @@ from constants.math import kMetersPerInch
 try:
     from pathplannerlib.config import ModuleConfig, RobotConfig
 except ImportError:
-    ModuleConfig = Any  # type: ignore[misc, assignment]
-    RobotConfig = None  # type: ignore[misc, assignment]
+    ModuleConfig = Any
+    RobotConfig = None
 
 kMaxSpeedMetersPerSecond = 4.0
 kTrackWidth = 26 * kMetersPerInch
