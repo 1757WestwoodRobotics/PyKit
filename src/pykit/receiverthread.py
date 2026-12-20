@@ -1,20 +1,31 @@
 import queue
 import threading
 import time
-from typing import Any, Optional
+from typing import Any, Protocol
 
 from pykit.logdatareceiver import LogDataReceiver
 from pykit.logtable import LogTable
 
-_STOP = object()
 RECEIVER_QUEUE_CAPACITY = 2000
+
+
+class _OutputRecorder(Protocol):
+    def record_output(
+        self,
+        key: str,
+        value: Any,
+        unit: str | None = None,
+        type_str: str = "",
+    ) -> None: ...
 
 
 class ReceiverThread:
     """Background daemon thread that drains cloned `LogTable` frames to data receivers."""
 
     def __init__(self, receivers: list[LogDataReceiver]) -> None:
-        self._queue: queue.Queue[object] = queue.Queue(maxsize=RECEIVER_QUEUE_CAPACITY)
+        self._queue: queue.Queue[LogTable | None] = queue.Queue(
+            maxsize=RECEIVER_QUEUE_CAPACITY
+        )
         self._receivers: list[LogDataReceiver] = list(receivers)
         self._receiver_names: list[str] = []
         for rec in self._receivers:
@@ -31,7 +42,8 @@ class ReceiverThread:
         self._trace_times: dict[str, float] = {}
         self._is_started = False
         self._started_event = threading.Event()
-        self._thread: Optional[threading.Thread] = None
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         """Starts the background thread and waits until receivers have started."""
@@ -65,7 +77,7 @@ class ReceiverThread:
             return True
         return any(rec.get_file_fault() for rec in self._receivers)
 
-    def log_outputs(self, logger_cls: Any) -> None:
+    def log_outputs(self, logger_cls: _OutputRecorder) -> None:
         """Records receiver queue size and per-receiver execution times."""
         logger_cls.record_output(
             "Logger/DataReceivers/QueuedCycles", self._queue.qsize()
@@ -97,20 +109,23 @@ class ReceiverThread:
         self._is_started = True
         self._started_event.set()
 
-        while True:
-            item = self._queue.get()
-            if item is _STOP:
+        while not self._stop_event.is_set():
+            try:
+                item = self._queue.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            if item is None:
                 break
-            self._process_table(item)  # type: ignore[arg-type]
+            self._process_table(item)
 
         while True:
             try:
                 item = self._queue.get_nowait()
             except queue.Empty:
                 break
-            if item is _STOP:
+            if item is None:
                 continue
-            self._process_table(item)  # type: ignore[arg-type]
+            self._process_table(item)
 
         for name, rec in zip(self._receiver_names, self._receivers):
             try:
@@ -118,11 +133,16 @@ class ReceiverThread:
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 print(f"[ReceiverThread] {name}.end failed: {exc}")
 
-    def shutdown_and_join(self) -> None:
+    def shutdown_and_join(self, timeout: float = 2.0) -> None:
         """Signals shutdown, drains remaining queued frames, and joins the worker thread."""
         if self._thread is None:
             return
-        self._queue.put(_STOP)
-        self._thread.join()
-        self._thread = None
+        self._stop_event.set()
+        try:
+            self._queue.put_nowait(None)
+        except queue.Full:
+            pass
+        self._thread.join(timeout=timeout)
+        if not self._thread.is_alive():
+            self._thread = None
         self._is_started = False
