@@ -70,13 +70,13 @@ class DiffDrive(LoggedRobot):
         # the Command-based framework to work.
         CommandScheduler.get_instance().run()
 
-    def disabled_init(self) -> None:
+    def disabled_start(self) -> None:
         pass
 
     def disabled_periodic(self) -> None:
         pass
 
-    def autonomous_init(self) -> None:
+    def autonomous_start(self) -> None:
         self.autonomousCommand = self.robotContainer.getAutonomousCommand()
 
         if self.autonomousCommand is not None:
@@ -85,17 +85,17 @@ class DiffDrive(LoggedRobot):
     def autonomous_periodic(self) -> None:
         pass
 
-    def teleop_init(self) -> None:
+    def teleop_start(self) -> None:
         if self.autonomousCommand is not None:
             self.autonomousCommand.cancel()
 
     def teleop_periodic(self) -> None:
         pass
 
-    def test_init(self) -> None:
+    def utility_start(self) -> None:
         CommandScheduler.get_instance().cancel_all()
 
-    def test_periodic(self) -> None:
+    def utility_periodic(self) -> None:
         pass
 
     def simulation_start(self) -> None:
