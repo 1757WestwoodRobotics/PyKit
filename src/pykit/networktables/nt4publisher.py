@@ -1,3 +1,4 @@
+import math
 from typing import Any
 
 from ntcore import (
@@ -18,12 +19,23 @@ _IMMUTABLE_PROPS = {"mutable": False}
 _TIMESTAMP_PROPS = {"unit": "nanoseconds", "mutable": False}
 
 
+def _values_equal(a: Any, b: Any) -> bool:
+    if b is _SENTINEL or isinstance(a, bool) != isinstance(b, bool):
+        return False
+    if isinstance(a, float) and isinstance(b, float):
+        return (math.isnan(a) and math.isnan(b)) or a == b
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_values_equal(x, y) for x, y in zip(a, b))
+    return bool(a == b)
+
+
 class NT4Publisher(LogDataReceiver):
     """Streams changed `LogTable` entries to NetworkTables 4 in real time."""
 
     pykit_table: NetworkTable
     timestamp_publisher: IntegerPublisher
     publishers: dict[str, GenericPublisher]
+    entry_types: dict[str, LogValue.LoggableType]
     units: dict[str, str]
     last_values: dict[str, Any]
     topic_keys: dict[str, str]
@@ -36,6 +48,7 @@ class NT4Publisher(LogDataReceiver):
             self.timestamp_key[1:]
         ).publish_ex("int", _TIMESTAMP_PROPS, _SEND_ALL_OPTIONS)
         self.publishers = {}
+        self.entry_types = {}
         self.units = {}
         self.last_values = {}
         self.topic_keys = {}
@@ -47,6 +60,7 @@ class NT4Publisher(LogDataReceiver):
 
         last_values = self.last_values
         publishers = self.publishers
+        entry_types = self.entry_types
         units = self.units
         pykit_table = self.pykit_table
         topic_keys = self.topic_keys
@@ -57,9 +71,19 @@ class NT4Publisher(LogDataReceiver):
                 continue
 
             val = new_value.value
-            if val == last_values.get(raw_key, _SENTINEL):
+            field_type = new_value.log_type
+            old_type = entry_types.get(raw_key)
+            if old_type is not None and field_type != old_type:
+                print(
+                    f"[NT4Publisher] Type of {raw_key} changed from "
+                    f"{old_type} to {field_type}, skipping publish"
+                )
+                continue
+
+            if _values_equal(val, last_values.get(raw_key, _SENTINEL)):
                 continue
             last_values[raw_key] = val
+            entry_types[raw_key] = field_type
 
             topic_key = topic_keys.get(raw_key)
             if topic_key is None:
