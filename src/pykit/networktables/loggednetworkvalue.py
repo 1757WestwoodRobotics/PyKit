@@ -27,8 +27,6 @@ class LoggedNetworkValue(LoggedNetworkInput, Generic[T, V]):
         self._default_value = default_value
         Logger.register_dashboard_input(self)
 
-        entry = cast(Any, self._entry)
-        entry.set(default_value)
         self.set_default(default_value)
 
     def __call__(self) -> T:
@@ -41,21 +39,24 @@ class LoggedNetworkValue(LoggedNetworkInput, Generic[T, V]):
 
     @value.setter
     def value(self, value: T) -> None:
-        self._value = value
+        self.set(value)
 
     def get(self) -> T:
         """Returns the current value."""
         return self._value
 
     def set(self, value: T) -> None:
-        """Publishes a new value to NetworkTables."""
+        """Publishes a new value to NetworkTables and updates the cached value."""
+        self._value = value
         cast(Any, self._entry).set(value)
 
     def set_default(self, default_value: T) -> None:
         """Updates the default fallback value."""
         self._default_value = default_value
         entry = cast(Any, self._entry)
-        entry.set(entry.get(default_value))
+        current = cast(T, entry.get(default_value))
+        entry.set(current)
+        self._value = current
 
     def to_log(self, table: LogTable, prefix: str) -> None:
         """Records the current value into `table`."""
@@ -63,7 +64,26 @@ class LoggedNetworkValue(LoggedNetworkInput, Generic[T, V]):
 
     def from_log(self, table: LogTable, prefix: str) -> None:
         """Restores the value from `table` during replay."""
-        self._value = table.get(f"{prefix}/{self._log_key}", self._default_value)
+        key = f"{prefix}/{self._log_key}"
+        default = self._default_value
+        if isinstance(self._entry, BooleanEntry):
+            self._value = cast(T, table.get_boolean(key, bool(default)))
+        elif isinstance(self._entry, IntegerEntry):
+            self._value = cast(T, table.get_integer(key, int(default)))
+        elif isinstance(self._entry, DoubleEntry):
+            self._value = cast(T, table.get_double(key, float(default)))
+        elif isinstance(self._entry, StringEntry):
+            self._value = cast(T, table.get_string(key, str(default)))
+        elif isinstance(default, bool):
+            self._value = cast(T, table.get_boolean(key, default))
+        elif isinstance(default, int):
+            self._value = cast(T, table.get_integer(key, default))
+        elif isinstance(default, float):
+            self._value = cast(T, table.get_double(key, default))
+        elif isinstance(default, str):
+            self._value = cast(T, table.get_string(key, default))
+        else:
+            self._value = cast(T, table.get(key, default))
 
     def periodic(self) -> None:
         """Reads from NetworkTables in live mode and calls `Logger.process_inputs`."""
