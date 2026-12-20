@@ -344,3 +344,28 @@ def test_autolog_output_manager_weak_identity_tracking():
     del obj
     gc.collect()
     assert obj_id not in AutoLogOutputManager.registered_instances
+
+
+def test_autolog_optional_empty_2d_and_bytes_lists_replay():
+    @autolog
+    @dataclass
+    class Optional2DInputs:
+        matrix: Optional[list[list[float]]] = field(default_factory=list)
+        packets: Optional[list[bytes]] = field(default_factory=list)
+
+    t1 = LogTable(1_000_000, "/")
+    src = Optional2DInputs(matrix=[], packets=[])
+    src.to_log(t1, "/Inputs")  # pylint: disable=no-member
+    assert t1.get_integer("/Inputs/matrix/length", -1) == 0
+    assert t1.get_integer("/Inputs/packets/length", -1) == 0
+
+    dst = Optional2DInputs(matrix=[[1.0]], packets=[b"a"])
+    dst.from_log(t1, "/Inputs")  # pylint: disable=no-member
+    assert dst.matrix == []
+    assert dst.packets == []
+
+    # Absent from table resets Optional fields back to None
+    empty_table = LogTable(2_000_000, "/")
+    dst.from_log(empty_table, "/Inputs")  # pylint: disable=no-member
+    assert dst.matrix is None
+    assert dst.packets is None
