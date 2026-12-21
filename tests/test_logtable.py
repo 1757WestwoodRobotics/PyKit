@@ -137,6 +137,11 @@ def test_logtable_extended_types_and_2d_arrays():
     assert (
         table.get_color8bit("Color8", Color8Bit()).hex_string() == color8.hex_string()
     )
+    table.put("ColorList", [color, Color.RED])
+    assert [c.hex_string() for c in table.get_typed_list("ColorList", Color, [])] == [
+        color.hex_string(),
+        Color.RED.hex_string(),
+    ]
 
     pose = Pose2d(1.0, 2.0, Rotation2d(0.5))
     table.put("RobotPose", pose)

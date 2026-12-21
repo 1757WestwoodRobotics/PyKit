@@ -37,6 +37,7 @@ def is_wpistruct_array(value: Any) -> bool:
         and not isinstance(value, (str, bytes, bytearray, memoryview))
         and len(value) > 0
         and hasattr(value[0], "WPIStruct")
+        and not isinstance(value[0], (Color, Color8Bit))
     )
 
 
@@ -352,7 +353,7 @@ class LogTable:
         """Puts a value, struct, `TelemetryLoggable`, or 2D sequence into the table."""
         if value is None:
             return
-        if type(value) in _FAST_PRIMITIVES:
+        if type(value) in _FAST_PRIMITIVES or isinstance(value, (Color, Color8Bit)):
             self.put_value(key, LogValue(value, type_str, unit))
             return
         if hasattr(value, "WPIStruct"):

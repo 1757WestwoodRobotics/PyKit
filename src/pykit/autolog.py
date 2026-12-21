@@ -275,7 +275,10 @@ class _TypeSpec:
         self.is_enum = inspect.isclass(field_type) and (
             issubclass(field_type, enum.Enum) or hasattr(field_type, "__members__")
         )
-        self.is_struct = hasattr(field_type, "WPIStruct")
+        self.is_struct = hasattr(field_type, "WPIStruct") and field_type not in (
+            Color,
+            Color8Bit,
+        )
         self.is_autolog = dataclasses.is_dataclass(field_type) and hasattr(
             field_type, "from_log"
         )

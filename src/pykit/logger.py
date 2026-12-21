@@ -307,7 +307,7 @@ class Logger:
         cls._receiver_thread = ReceiverThread(cls.data_receivers)
         cls._receiver_thread.start()
 
-        # shortcut: RobotController.set_time_source(fn) in wpilib 2027.0.0a8 segfaults at Py_Finalize(),
+        # shortcut: RobotController.set_time_source(fn) in wpilib 2027.1.0b1 aborts at Py_Finalize() (gilstate_tss_set),
         # restore set_time_source once upstream clears its static std::function on shutdown.
         cls._orig_get_time = RobotController.get_time
         cls._orig_timer_get_timestamp = Timer.get_timestamp

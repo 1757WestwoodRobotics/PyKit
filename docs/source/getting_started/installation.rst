@@ -1,7 +1,7 @@
 Installation & Existing Projects
 ================================
 
-PyKit targets Python ``>=3.12`` and RobotPy ``2027.0.0a8.post1+`` on SystemCore.
+PyKit targets Python ``>=3.12`` and RobotPy ``2027.1.0b1+`` on SystemCore.
 
 Installing PyKit
 ----------------
@@ -20,7 +20,7 @@ Or in ``pyproject.toml``:
    requires-python = ">=3.12"
    dependencies = [
        "robotpy-pykit",
-       "wpilib>=2027.0.0a8.post1",
+       "wpilib>=2027.1.0b1",
    ]
 
 If you are starting a new robot project from scratch, prefer starting from one of the :doc:`template_projects`.

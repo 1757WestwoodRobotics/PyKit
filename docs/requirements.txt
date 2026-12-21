@@ -1,8 +1,8 @@
 sphinx
 furo
-pyntcore >=2027.0.0a8.post1
-robotpy-wpimath >=2027.0.0a8.post1
-robotpy-wpiutil >=2027.0.0a8.post1
-robotpy-wpilog >=2027.0.0a8.post1
-wpilib >=2027.0.0a8.post1
-robotpy-hal >=2027.0.0a8.post1
+pyntcore >=2027.1.0b1
+robotpy-wpimath >=2027.1.0b1
+robotpy-wpiutil >=2027.1.0b1
+robotpy-wpilog >=2027.1.0b1
+wpilib >=2027.1.0b1
+robotpy-hal >=2027.1.0b1

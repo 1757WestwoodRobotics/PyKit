@@ -1,7 +1,7 @@
 Template Projects
 =================
 
-PyKit provides ready-to-run template projects under ``template_projects/`` in the repository (and packaged archives under ``template_projects/dist/``). Every template targets Python ``>=3.12`` and RobotPy ``2027.0.0a8.post1`` using ``uv``.
+PyKit provides ready-to-run template projects under ``template_projects/`` in the repository (and packaged archives under ``template_projects/dist/``). Every template targets Python ``>=3.12`` and RobotPy ``2027.1.0b1`` using ``uv``.
 
 Available Templates
 -------------------
