@@ -15,6 +15,7 @@ PyKit Documentation
    :caption: Reference
 
    api
+   breaking_changes
 
 Indices and tables
 ==================
