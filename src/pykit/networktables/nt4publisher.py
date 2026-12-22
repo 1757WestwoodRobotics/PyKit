@@ -1,4 +1,3 @@
-import math
 from typing import Any
 
 from ntcore import (
@@ -11,22 +10,12 @@ from ntcore import (
 
 from pykit.logdatareceiver import LogDataReceiver
 from pykit.logtable import LogTable
-from pykit.logvalue import LogValue
+from pykit.logvalue import LogValue, typed_values_equal
 
 _SENTINEL = object()
 _SEND_ALL_OPTIONS = PubSubOptions(send_all=True)
 _IMMUTABLE_PROPS = {"mutable": False}
 _TIMESTAMP_PROPS = {"unit": "nanoseconds", "mutable": False}
-
-
-def _values_equal(a: Any, b: Any) -> bool:
-    if b is _SENTINEL or isinstance(a, bool) != isinstance(b, bool):
-        return False
-    if isinstance(a, float) and isinstance(b, float):
-        return (math.isnan(a) and math.isnan(b)) or a == b
-    if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_values_equal(x, y) for x, y in zip(a, b))
-    return bool(a == b)
 
 
 class NT4Publisher(LogDataReceiver):
@@ -38,6 +27,7 @@ class NT4Publisher(LogDataReceiver):
     entry_types: dict[str, LogValue.LoggableType]
     units: dict[str, str]
     last_values: dict[str, Any]
+    _last_log_values: dict[str, LogValue]
     topic_keys: dict[str, str]
 
     def __init__(self, act_like_akit: bool = False) -> None:
@@ -51,6 +41,7 @@ class NT4Publisher(LogDataReceiver):
         self.entry_types = {}
         self.units = {}
         self.last_values = {}
+        self._last_log_values = {}
         self.topic_keys = {}
 
     def put_table(self, table: LogTable) -> None:
@@ -59,6 +50,7 @@ class NT4Publisher(LogDataReceiver):
         self.timestamp_publisher.set(timestamp, timestamp)
 
         last_values = self.last_values
+        last_log_values = self._last_log_values
         publishers = self.publishers
         entry_types = self.entry_types
         units = self.units
@@ -66,6 +58,9 @@ class NT4Publisher(LogDataReceiver):
         topic_keys = self.topic_keys
 
         for raw_key, new_value in table.data.items():
+            if new_value is last_log_values.get(raw_key):
+                continue
+
             nt4_type = new_value.get_nt4_type()
             if nt4_type.startswith("log:"):
                 continue
@@ -80,9 +75,13 @@ class NT4Publisher(LogDataReceiver):
                 )
                 continue
 
-            if _values_equal(val, last_values.get(raw_key, _SENTINEL)):
+            old_val = last_values.get(raw_key, _SENTINEL)
+            if old_val is not _SENTINEL and typed_values_equal(val, old_val):
+                if new_value.unit == units.get(topic_keys.get(raw_key, "")):
+                    last_log_values[raw_key] = new_value
                 continue
             last_values[raw_key] = val
+            last_log_values[raw_key] = new_value
             entry_types[raw_key] = field_type
 
             topic_key = topic_keys.get(raw_key)

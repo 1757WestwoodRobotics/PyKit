@@ -1,7 +1,6 @@
 import datetime
 from enum import Enum
 import json
-import math
 import os
 import random
 import re
@@ -15,7 +14,7 @@ from wpiutil import Alert
 from pykit.logdatareceiver import LogDataReceiver
 from pykit.logger import Logger
 from pykit.logtable import LogTable
-from pykit.logvalue import LogValue
+from pykit.logvalue import LogValue, typed_values_equal
 from pykit.wpilog import wpilogconstants
 from pykit.wpilog.usbdriveutil import USBDriveUtil
 
@@ -24,16 +23,6 @@ _SENTINEL = object()
 _TIMESTAMP_UPDATE_DELAY_NS = 5_000_000_000
 _MOUNT_CHECK_PERIOD_NS = 250_000_000
 _MOUNT_TIMEOUT_NS = 15_000_000_000
-
-
-def _values_equal(a: Any, b: Any) -> bool:
-    if b is _SENTINEL or isinstance(a, bool) != isinstance(b, bool):
-        return False
-    if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_values_equal(x, y) for x, y in zip(a, b))
-    if isinstance(a, float) and isinstance(b, float):
-        return (math.isnan(a) and math.isnan(b)) or a == b
-    return bool(a == b)
 
 
 def _format_unit_metadata(unit: str) -> str:
@@ -110,6 +99,7 @@ class WPILOGWriter(LogDataReceiver):
         self.entry_types: dict[str, LogValue.LoggableType] = {}
         self.entry_units: dict[str, str] = {}
         self.last_values: dict[str, Any] = {}
+        self._last_log_values: dict[str, LogValue] = {}
         self._append_dispatch: tuple[Any, ...] = ()
 
     def with_advantage_scope_open_behavior(
@@ -179,6 +169,7 @@ class WPILOGWriter(LogDataReceiver):
         self.entry_types = {}
         self.entry_units = {}
         self.last_values = {}
+        self._last_log_values = {}
         self._log_date = None
         self._log_match_text = ""
         self._ds_attached_ns = None
@@ -323,9 +314,13 @@ class WPILOGWriter(LogDataReceiver):
         entry_types = self.entry_types
         entry_units = self.entry_units
         last_values = self.last_values
+        last_log_values = self._last_log_values
         dispatch = self._append_dispatch
 
         for key, new_value in table.data.items():
+            if new_value is last_log_values.get(key):
+                continue
+
             val = new_value.value
             field_type = new_value.log_type
 
@@ -348,29 +343,36 @@ class WPILOGWriter(LogDataReceiver):
                     entry_units[key] = field_unit
 
                 last_values[key] = val
+                last_log_values[key] = new_value
                 dispatch[field_type.value](entry_id, val, timestamp)
             else:
+                if field_type != entry_types[key]:
+                    print(
+                        f"[WPILOGWriter] Type of {key} changed from "
+                        f"{entry_types[key]} to {field_type}, skipping log"
+                    )
+                    continue
+
+                entry_id = entry_ids[key]
+                field_unit = new_value.unit
+                unit_changed = (
+                    field_unit is not None and entry_units.get(key) != field_unit
+                )
+                if unit_changed and field_unit is not None:
+                    self.log.set_metadata(
+                        entry_id,
+                        _format_unit_metadata(field_unit),
+                        timestamp,
+                    )
+                    entry_units[key] = field_unit
+
                 old_val = last_values.get(key, _SENTINEL)
-                if not _values_equal(val, old_val):
-                    if field_type != entry_types[key]:
-                        print(
-                            f"[WPILOGWriter] Type of {key} changed from "
-                            f"{entry_types[key]} to {field_type}, skipping log"
-                        )
-                        continue
-
-                    entry_id = entry_ids[key]
-                    field_unit = new_value.unit
-                    if field_unit is not None and entry_units.get(key) != field_unit:
-                        self.log.set_metadata(
-                            entry_id,
-                            _format_unit_metadata(field_unit),
-                            timestamp,
-                        )
-                        entry_units[key] = field_unit
-
+                if old_val is _SENTINEL or not typed_values_equal(val, old_val):
                     last_values[key] = val
+                    last_log_values[key] = new_value
                     dispatch[field_type.value](entry_id, val, timestamp)
+                elif not unit_changed:
+                    last_log_values[key] = new_value
 
         self.log.flush()
 
