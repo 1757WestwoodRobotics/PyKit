@@ -1,13 +1,17 @@
+import lzma
 import tempfile
 from pathlib import Path
 
 import pytest
 import wpilog
 from wpilib import RobotBase
+from wpimath import Pose2d, Rotation2d
 
 from pykit.logtable import LogTable
+from pykit.logvalue import LogValue
 from pykit.wpilog.usbdriveutil import USBDriveUtil
 from pykit.wpilog.wpilogconstants import extra_header
+from pykit.wpilog.wpilogencoder import WPILOGEncoder
 from pykit.wpilog.wpilogreader import WPILOGReader, _parse_unit
 from pykit.wpilog.wpilogwriter import AdvantageScopeOpenBehavior, WPILOGWriter
 
@@ -221,3 +225,136 @@ def test_wpilog_auto_rename_sanitizes_event_and_avoids_collision():
 
         writer.close()
         writer2.close()
+
+
+def test_wpilogxz_all_types_roundtrip_and_helpers(capsys):
+    assert (
+        WPILOGWriter.add_path_suffix("/logs/run.wpilogxz", "_sim")
+        == "/logs/run_sim.wpilogxz"
+    )
+    assert (
+        WPILOGWriter.add_path_suffix("/logs/run.wpilog", "_sim")
+        == "/logs/run_sim.wpilog"
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_path = str(Path(tmpdir) / "all_types.wpilogxz")
+        writer = (
+            WPILOGWriter(log_path)
+            .with_xz_compression_preset(99)
+            .with_advantage_scope_open_behavior(AdvantageScopeOpenBehavior.NEVER)
+        )
+        assert "clamping to 9" in capsys.readouterr().out.lower()
+        writer.with_xz_compression_preset(0)
+        writer.start()
+        assert writer.get_file_fault() is False
+
+        t1 = LogTable(1_000_000_000, "/")
+        t1.put("Raw", b"\x00\x01\xff")
+        t1.put("Bool", True)
+        t1.put("Int", -123456789)
+        t1.put_value("Float", LogValue.with_type(LogValue.LoggableType.FLOAT, 1.25))
+        t1.put("Double", 3.5, unit="meters")
+        t1.put("Str", "hello")
+        t1.put("Json", '{"ok":true}', type_str="json")
+        t1.put("BoolArr", [True, False, True])
+        t1.put("IntArr", [1, -2, 3])
+        t1.put_value(
+            "FloatArr",
+            LogValue.with_type(LogValue.LoggableType.FLOAT_ARRAY, [1.5, 2.5]),
+        )
+        t1.put("DoubleArr", [4.5, 5.5])
+        t1.put("StrArr", ["a", "bc", ""])
+        t1.put("Pose", Pose2d(1.5, 2.5, Rotation2d(0.5)))
+        writer.put_table(t1)
+
+        t2 = LogTable(2_000_000_000, "/")
+        t2.put("Double", 7.25, unit="rad")
+        writer.put_table(t2)
+        writer.close()
+
+        assert Path(log_path).exists()
+        raw_bytes = Path(log_path).read_bytes()
+        assert raw_bytes[:6] == b"\xfd7zXZ\x00"
+
+        reader = WPILOGReader(log_path)
+        reader.start()
+
+        out = LogTable(0, "/")
+        assert reader.update_table(out) is True
+        assert out.get_timestamp() == 1_000_000_000
+        assert out.get_raw("Raw", b"") == b"\x00\x01\xff"
+        assert out.get_boolean("Bool", False) is True
+        assert out.get_integer("Int", 0) == -123456789
+        assert out.get_float("Float", 0.0) == pytest.approx(1.25)
+        assert out.get_double("Double", 0.0) == 3.5
+        assert out.get_all(False)["/Double"].unit == "meters"
+        assert out.get_string("Str", "") == "hello"
+        assert out.get_all(False)["/Json"].custom_type == "json"
+        assert out.get_boolean_array("BoolArr", []) == [True, False, True]
+        assert out.get_integer_array("IntArr", []) == [1, -2, 3]
+        assert out.get_float_array("FloatArr", []) == pytest.approx([1.5, 2.5])
+        assert out.get_double_array("DoubleArr", []) == [4.5, 5.5]
+        assert out.get_string_array("StrArr", []) == ["a", "bc", ""]
+        assert out.get_struct("Pose", Pose2d, Pose2d()) == Pose2d(
+            1.5, 2.5, Rotation2d(0.5)
+        )
+
+        assert reader.update_table(out) is True
+        assert out.get_timestamp() == 2_000_000_000
+        assert out.get_double("Double", 0.0) == 7.25
+        assert out.get_all(False)["/Double"].unit == "rad"
+        assert reader.update_table(out) is False
+
+
+def test_wpilogxz_auto_rename_and_toggle_compression():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        writer = (
+            WPILOGWriter(tmpdir)
+            .with_xz_compression_preset(0)
+            .with_advantage_scope_open_behavior(AdvantageScopeOpenBehavior.NEVER)
+        )
+        assert writer.filename.endswith(".wpilogxz")
+        writer.start()
+        t1 = LogTable(1_000_000_000, "/")
+        t1.put("DriverStation/EventName", "Finals")
+        writer.put_table(t1)
+        assert writer.filename.endswith("_finals.wpilogxz")
+        assert Path(tmpdir, writer.filename).exists()
+        writer.close()
+
+        uncompressed = (
+            WPILOGWriter(tmpdir)
+            .with_xz_compression_preset(1)
+            .with_no_compression()
+            .with_advantage_scope_open_behavior(AdvantageScopeOpenBehavior.NEVER)
+        )
+        assert uncompressed.filename.endswith(".wpilog")
+
+
+def test_wpilogxz_truncated_stream_recovery():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_path = Path(tmpdir) / "truncated.wpilogxz"
+        enc = WPILOGEncoder(str(log_path), extra_header, preset=0)
+        ts_id = enc.start(
+            "/Timestamp", "int64", '{"source":"PyKit","unit":"nanoseconds"}', 0
+        )
+        val_id = enc.start("/Counter", "int64", '{"source":"PyKit"}', 0)
+        enc.append_integer(ts_id, 1_000_000_000, 1_000_000_000)
+        enc.append_integer(val_id, 10, 1_000_000_000)
+        enc._rotate_xz_stream()
+        enc.append_integer(ts_id, 2_000_000_000, 2_000_000_000)
+        enc.append_integer(val_id, 20, 2_000_000_000)
+        enc.stop()
+
+        # Truncate inside the second XZ stream; first stream should still replay cleanly.
+        data = log_path.read_bytes()
+        assert len(lzma.decompress(data)) > 0
+        log_path.write_bytes(data[:-8])
+
+        reader = WPILOGReader(str(log_path))
+        reader.start()
+        out = LogTable(0, "/")
+        assert reader.update_table(out) is True
+        assert out.get_timestamp() == 1_000_000_000
+        assert out.get_integer("Counter", 0) == 10

@@ -17,6 +17,7 @@ from pykit.logtable import LogTable
 from pykit.logvalue import LogValue, typed_values_equal
 from pykit.wpilog import wpilogconstants
 from pykit.wpilog.usbdriveutil import USBDriveUtil
+from pykit.wpilog.wpilogencoder import WPILOGEncoder
 
 _ASCOPE_FILENAME = "ascope-log-path.txt"
 _SENTINEL = object()
@@ -53,10 +54,11 @@ class AdvantageScopeOpenBehavior(Enum):
 
 
 class WPILOGWriter(LogDataReceiver):
-    """Writes log frames to an uncompressed `.wpilog` file using native `wpilog.DataLogWriter`."""
+    """Writes log frames to `.wpilog` (native C++) or XZ-compressed `.wpilogxz` files."""
 
     default_path_robot: str = "/U/logs"
     default_path_sim: str = "pyLogs"
+    log: Any
 
     _failed_alert = Alert(
         "AdvantageKit",
@@ -70,11 +72,19 @@ class WPILOGWriter(LogDataReceiver):
     ) -> None:
         self.random_identifier = f"{random.randint(0, 0xFFFF):04X}"
         self._open_behavior = AdvantageScopeOpenBehavior.AUTO
+        self._xz_preset: Optional[int] = None
+        self._is_started = False
 
-        if path is not None and path.endswith(".wpilog") and filename is None:
+        if (
+            path is not None
+            and (path.endswith(".wpilog") or path.endswith(".wpilogxz"))
+            and filename is None
+        ):
             norm_path = USBDriveUtil.normalize_usb_path(path)
             self.folder = os.path.abspath(os.path.dirname(norm_path) or ".")
             self.filename = os.path.basename(norm_path)
+            if self.filename.endswith(".wpilogxz"):
+                self._xz_preset = 0
             self.auto_rename = False
         else:
             base_dir = (
@@ -91,6 +101,8 @@ class WPILOGWriter(LogDataReceiver):
                     os.path.join(base_dir, os.path.dirname(filename))
                 )
                 self.filename = os.path.basename(filename)
+                if self.filename.endswith(".wpilogxz"):
+                    self._xz_preset = 0
                 self.auto_rename = False
             else:
                 self.folder = os.path.abspath(base_dir)
@@ -120,6 +132,39 @@ class WPILOGWriter(LogDataReceiver):
         self._open_behavior = behavior
         return self
 
+    def with_xz_compression_preset(self, preset: int = 0) -> "WPILOGWriter":
+        """Enables `.wpilogxz` XZ compression with preset 0..9 before `start()`."""
+        if preset < 0 or preset > 9:
+            clamped = max(0, min(9, preset))
+            print(
+                f"[WPILOGWriter] XZ compression preset must be between 0 and 9. Clamping to {clamped}."
+            )
+            preset = clamped
+        if not self._is_started:
+            self._xz_preset = preset
+            if self.filename.endswith(".wpilog"):
+                self.filename = self.filename[:-7] + ".wpilogxz"
+        return self
+
+    def with_no_compression(self) -> "WPILOGWriter":
+        """Disables XZ compression (writes uncompressed `.wpilog`) before `start()`."""
+        if not self._is_started:
+            self._xz_preset = None
+            if self.filename.endswith(".wpilogxz"):
+                self.filename = self.filename[:-9] + ".wpilog"
+        return self
+
+    @staticmethod
+    def add_path_suffix(path: str, suffix: str) -> str:
+        """Inserts `suffix` before `.wpilog` or `.wpilogxz` in `path`."""
+        for ext in (".wpilogxz", ".wpilog"):
+            if path.endswith(ext):
+                return path[: -len(ext)] + suffix + ext
+        return path + suffix
+
+    def _get_extension(self) -> str:
+        return ".wpilogxz" if self._xz_preset is not None else ".wpilog"
+
     def get_file_fault(self) -> bool:
         """Returns True if opening/mounting the output log failed."""
         return self._file_fault
@@ -136,12 +181,20 @@ class WPILOGWriter(LogDataReceiver):
                 return
 
         full_path = os.path.join(self.folder, self.filename)
-        print(f"[WPILOGWriter] Creating WPILOG file at {full_path}")
+        mode_desc = (
+            f" (XZ preset {self._xz_preset})" if self._xz_preset is not None else ""
+        )
+        print(f"[WPILOGWriter] Creating WPILOG file at {full_path}{mode_desc}")
         if os.path.exists(full_path):
             os.remove(full_path)
 
         try:
-            self.log = wpilog.DataLogWriter(full_path, wpilogconstants.extra_header)
+            if self._xz_preset is not None:
+                self.log = WPILOGEncoder(
+                    full_path, wpilogconstants.extra_header, preset=self._xz_preset
+                )
+            else:
+                self.log = wpilog.DataLogWriter(full_path, wpilogconstants.extra_header)
         except (OSError, RuntimeError) as e:
             print(f"[WPILOGWriter] Failed to open WPILOG file! ({e})")
             self._waiting_for_mount = False
@@ -175,7 +228,8 @@ class WPILOGWriter(LogDataReceiver):
         )
 
     def start(self) -> None:
-        """Prepares internal state and opens the `.wpilog` file or waits for USB mount."""
+        """Prepares internal state and opens the `.wpilog`/`.wpilogxz` file or waits for USB mount."""
+        self._is_started = True
         self.entry_ids = {}
         self.entry_types = {}
         self.entry_metadata = {}
@@ -273,7 +327,8 @@ class WPILOGWriter(LogDataReceiver):
         if self._log_match_text:
             filename += f"_{self._log_match_text}"
         base_stem = filename
-        filename += ".wpilog"
+        ext = self._get_extension()
+        filename += ext
 
         if self.filename != filename and self.is_open:
             old_path = os.path.join(self.folder, self.filename)
@@ -281,7 +336,7 @@ class WPILOGWriter(LogDataReceiver):
             new_path = os.path.join(self.folder, candidate)
             suffix = 1
             while os.path.exists(new_path):
-                candidate = f"{base_stem}_{suffix}.wpilog"
+                candidate = f"{base_stem}_{suffix}{ext}"
                 new_path = os.path.join(self.folder, candidate)
                 if candidate == self.filename:
                     break
@@ -375,7 +430,8 @@ class WPILOGWriter(LogDataReceiver):
         self.log.flush()
 
     def close(self) -> None:
-        """Flushes and closes the underlying `wpilog.DataLogWriter`."""
+        """Flushes and closes the underlying log writer."""
+        self._is_started = False
         if self.is_open:
             self.log.flush()
             self.log.stop()

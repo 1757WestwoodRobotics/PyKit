@@ -1,4 +1,5 @@
 import json
+import lzma
 from typing import Iterator, Optional, TypeVar
 
 from wpilog import DataLogReader, DataLogRecord
@@ -32,8 +33,35 @@ def _parse_unit(metadata: str) -> Optional[str]:
     return None
 
 
+_DECOMPRESS_CHUNK_BYTES = 65_536
+
+
+def _decompress_wpilogxz(filename: str) -> Optional[bytes]:
+    out = bytearray()
+    try:
+        with open(filename, "rb") as stream:
+            decompressor = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
+            while chunk := stream.read(_DECOMPRESS_CHUNK_BYTES):
+                data = chunk
+                while data:
+                    try:
+                        if decompressor.eof:
+                            decompressor = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
+                        out.extend(decompressor.decompress(data))
+                    except (lzma.LZMAError, EOFError):
+                        return bytes(out) if out else None
+                    if decompressor.eof and decompressor.unused_data:
+                        data = decompressor.unused_data
+                        decompressor = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
+                    else:
+                        break
+    except OSError:
+        return None
+    return bytes(out)
+
+
 class WPILOGReader(LogReplaySource):
-    """Reads `.wpilog` files recorded with nanosecond timestamps for replay."""
+    """Reads `.wpilog` and `.wpilogxz` files recorded with nanosecond timestamps for replay."""
 
     timestamp: Optional[int]
 
@@ -45,11 +73,25 @@ class WPILOGReader(LogReplaySource):
         self.entry_types: dict[int, LogValue.LoggableType] = {}
         self.entry_custom_types: dict[int, str] = {}
         self.entry_units: dict[int, str] = {}
+        self._decompressed_data: Optional[bytes] = None
         self.timestamp = None
 
     def start(self) -> None:
-        """Opens and validates the `.wpilog` file."""
-        self.reader = DataLogReader(self.filename)
+        """Opens and validates the `.wpilog` or `.wpilogxz` file."""
+        if self.filename.lower().endswith(".wpilogxz"):
+            self._decompressed_data = _decompress_wpilogxz(self.filename)
+            if self._decompressed_data is None:
+                self.is_valid = False
+                self.records = iter(())
+                print(
+                    "[WPILOGReader] invalid data log!\n"
+                    "WPILOGReader MUST use a WPILOG generated with a WPILOGWriter"
+                )
+                return
+            self.reader = DataLogReader(self._decompressed_data, self.filename)
+        else:
+            self._decompressed_data = None
+            self.reader = DataLogReader(self.filename)
         self.is_valid = (
             self.reader.is_valid()
             and self.reader.get_extra_header() == wpilogconstants.extra_header

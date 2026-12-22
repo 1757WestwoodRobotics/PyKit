@@ -25,6 +25,14 @@ pykit.wpilog.wpilogconstants module
    :show-inheritance:
    :undoc-members:
 
+pykit.wpilog.wpilogencoder module
+---------------------------------
+
+.. automodule:: pykit.wpilog.wpilogencoder
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 pykit.wpilog.wpilogreader module
 --------------------------------
 

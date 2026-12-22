@@ -135,5 +135,5 @@ What's New in 2027
 Known Limits & Out of Scope
 ---------------------------
 
-* **Uncompressed** ``.wpilog`` **only.** Uses C++ ``DataLogWriter`` / ``DataLogReader`` directly; ``.wpilogxz`` compression is deferred.
+* **Supports both uncompressed** ``.wpilog`` **and XZ-compressed** ``.wpilogxz``. Uncompressed logs use C++ ``DataLogWriter`` / ``DataLogReader`` directly; ``.wpilogxz`` uses Python ``WPILOGEncoder`` + ``lzma`` (``with_xz_compression_preset()`` / ``with_no_compression()``) and streaming decompression in ``WPILOGReader``.
 * **No** ``ConduitApi`` **or** ``VendorLogCapture``. Uses RobotPy's native bindings directly instead of Java/C++ vendor log wrappers.
