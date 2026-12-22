@@ -57,7 +57,7 @@ class MemberSpec:
         self.name = name
         self.is_method = is_method
         self.log_type = log_type
-        self.key = key
+        self.key = key.lstrip("/")
         self.custom_type = custom_type
         self.unit = unit
         self.unbound_callable = unbound_callable
@@ -169,7 +169,7 @@ class AutoLogOutputManager:
             ):
                 value = value()
 
-            key = member_spec.key.lstrip("/")
+            key = member_spec.key
 
             if member_spec.log_type is not None:
                 if value is not None:
