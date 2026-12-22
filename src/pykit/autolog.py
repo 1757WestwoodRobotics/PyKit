@@ -5,7 +5,9 @@ from types import NoneType, UnionType
 import typing
 import weakref
 
-from wpiutil import Color, Color8Bit, wpistruct
+from wpiutil import Color, Color8Bit
+from wpiutil import protobuf as wpiprotobuf
+from wpiutil import wpistruct
 
 from pykit.logtable import LogTable
 from pykit.logvalue import LogValue
@@ -255,6 +257,7 @@ class _TypeSpec:
         "nested_elem",
         "is_enum",
         "is_struct",
+        "is_proto",
         "is_autolog",
     )
 
@@ -278,6 +281,11 @@ class _TypeSpec:
         self.is_struct = hasattr(field_type, "WPIStruct") and field_type not in (
             Color,
             Color8Bit,
+        )
+        self.is_proto = (
+            not self.is_struct
+            and inspect.isclass(field_type)
+            and wpiprotobuf.get_serializer(field_type) is not None
         )
         self.is_autolog = dataclasses.is_dataclass(field_type) and hasattr(
             field_type, "from_log"
@@ -314,6 +322,13 @@ def _spec_matches_log_value(spec: _TypeSpec, log_value: LogValue) -> bool:
             matched = spec.is_struct and wpistruct.get_type_name(
                 ft
             ) == log_value.custom_type.removeprefix("struct:")
+        elif log_value.custom_type.startswith("proto:"):
+            ser = wpiprotobuf.get_serializer(ft) if spec.is_proto else None
+            matched = (
+                ser is not None
+                and wpiprotobuf.get_type_string(ser.message_type)
+                == log_value.custom_type
+            )
         else:
             matched = ft is bytes
     elif spec.origin in (list, tuple):
@@ -391,6 +406,8 @@ def _read_spec_from_table(
         result = table.get_string(field_prefix, value if isinstance(value, str) else "")
     elif spec.is_struct:
         result = table.get_struct(field_prefix, ft, value)
+    elif spec.is_proto:
+        result = table.get_proto(field_prefix, ft, value)
     return result
 
 

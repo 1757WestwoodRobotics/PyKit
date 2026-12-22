@@ -5,7 +5,9 @@ import traceback
 from typing import Any, Optional, Set, TypeVar, cast, overload
 
 import telemetry
-from wpiutil import Color, Color8Bit, wpistruct
+from wpiutil import Color, Color8Bit
+from wpiutil import protobuf as wpiprotobuf
+from wpiutil import wpistruct
 
 from pykit.logvalue import LogValue
 
@@ -343,6 +345,19 @@ class LogTable:
         wpistruct.for_each_nested(struct.__class__, self.add_struct_schema_nest)
         seen.remove(type_string)
 
+    def add_proto_schema(self, msg_type: Any) -> None:
+        """Adds WPILib protobuf FileDescriptorProto schemas to `/.schema/`."""
+        wpiprotobuf.for_each_descriptor(
+            msg_type,
+            lambda name: f"/.schema/{name}" in self.data,
+            lambda name, raw: self.data.__setitem__(
+                f"/.schema/{name}",
+                LogValue.with_type(
+                    LogValue.LoggableType.RAW, raw, wpiprotobuf.SCHEMA_TYPE
+                ),
+            ),
+        )
+
     def put(
         self,
         key: str,
@@ -350,7 +365,7 @@ class LogTable:
         type_str: str = "",
         unit: Optional[str] = None,
     ) -> None:
-        """Puts a value, struct, `TelemetryLoggable`, or 2D sequence into the table."""
+        """Puts a value, struct, protobuf, `TelemetryLoggable`, or 2D sequence into the table."""
         if value is None:
             return
         if type(value) in _FAST_PRIMITIVES or isinstance(value, (Color, Color8Bit)):
@@ -362,6 +377,15 @@ class LogTable:
                 LogValue.LoggableType.RAW,
                 wpistruct.pack(value),
                 "struct:" + wpistruct.get_type_name(value.__class__),
+                unit,
+            )
+            self.put_value(key, log_value)
+        elif (proto_ser := wpiprotobuf.get_serializer(value.__class__)) is not None:
+            self.add_proto_schema(proto_ser.message_type)
+            log_value = LogValue.with_type(
+                LogValue.LoggableType.RAW,
+                proto_ser.serialize(value),
+                wpiprotobuf.get_type_string(proto_ser.message_type),
                 unit,
             )
             self.put_value(key, log_value)
@@ -629,6 +653,22 @@ class LogTable:
             return Color8Bit(Color.from_string(hex_str))
         except (ValueError, RuntimeError):
             return default_value
+
+    def get_proto(self, key: str, proto_type: type[_T], default_value: _T) -> _T:
+        """Gets and unpacks a `WPIProto` or protobuf `Message` entry from the table."""
+        serializer = wpiprotobuf.get_serializer(proto_type)
+        if serializer is None:
+            return default_value
+        log_value = self.data.get(self.prefix + key)
+        expected_type = wpiprotobuf.get_type_string(serializer.message_type)
+        if (
+            log_value is not None
+            and log_value.log_type == LogValue.LoggableType.RAW
+            and log_value.custom_type == expected_type
+            and log_value.value
+        ):
+            return cast(_T, serializer.deserialize(log_value.value))
+        return default_value
 
     def get_struct(self, key: str, struct_type: type[_T], default_value: _T) -> _T:
         """Gets and unpacks a `WPIStruct` entry from the table."""
