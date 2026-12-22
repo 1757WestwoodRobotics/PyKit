@@ -152,6 +152,7 @@ class LoggedRobot(_LoggedLoopMixin, IterativeRobotBase):
 
     def __init__(self, period: float = DEFAULT_PERIOD_SECS) -> None:
         IterativeRobotBase.__init__(self, period)
+        Logger.register_tunable_backend()
         self._init_logged_loop(period, "LoggedRobot")
 
     def start_competition(self) -> None:

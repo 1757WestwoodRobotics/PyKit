@@ -6,6 +6,8 @@ import threading
 from typing import Any
 
 from wpilib import RobotBase, RobotController, Timer, deployinfo
+import ntcore
+import tunables
 import wpiutil
 from wpiutil import Alert
 
@@ -15,10 +17,10 @@ from pykit.inputs.loggableds import LoggedDriverStation
 from pykit.inputs.loggablepowerdistribution import LoggedPowerDistribution
 from pykit.inputs.loggablesystemstats import LoggedSystemStats
 from pykit.logdatareceiver import LogDataReceiver
+from pykit.loggedtunablebackend import LoggedTunableBackend, normalize_nt_prefix
 from pykit.logreplaysource import LogReplaySource
 from pykit import logtable as _logtable
 from pykit.logtable import LogTable
-from pykit.networktables.loggednetworkinput import LoggedNetworkInput
 from pykit.radiologger import RadioLogger
 from pykit.receiverthread import RECEIVER_QUEUE_CAPACITY, ReceiverThread
 
@@ -94,7 +96,8 @@ class Logger:
     _console_stderr: _ConsoleRecorder | None = None
 
     data_receivers: list[LogDataReceiver] = []
-    dashboard_inputs: list[LoggedNetworkInput] = []
+    tunable_backend: LoggedTunableBackend | None = None
+    tunable_prefix: str = "/Tunables"
     _receiver_thread: ReceiverThread | None = None
 
     _receiver_queue_fault: bool = False
@@ -133,7 +136,11 @@ class Logger:
         cls.output_table = LogTable(0)
         cls.metadata.clear()
         cls.data_receivers.clear()
-        cls.dashboard_inputs.clear()
+        if cls.tunable_backend is not None:
+            cls.tunable_backend.close()
+            cls.tunable_backend = None
+        cls.tunable_prefix = "/Tunables"
+        tunables.TunableRegistry.reset()
         cls._receiver_thread = None
         cls._receiver_queue_fault = False
         cls._last_receiver_queue_fault_ns = -(10**18)
@@ -235,9 +242,21 @@ class Logger:
         cls.data_receivers.append(receiver)
 
     @classmethod
-    def register_dashboard_input(cls, dashboard_input: LoggedNetworkInput) -> None:
-        """Registers a `LoggedNetworkInput` for periodic updates."""
-        cls.dashboard_inputs.append(dashboard_input)
+    def register_tunable_backend(cls) -> None:
+        """Registers PyKit's deterministic tunable backend if not already installed."""
+        if cls.tunable_backend is None:
+            cls.tunable_backend = LoggedTunableBackend(
+                ntcore.NetworkTableInstance.get_default(), cls.tunable_prefix
+            )
+            cls.tunable_backend.register()
+
+    @classmethod
+    def set_tunable_prefix(cls, prefix: str | None) -> None:
+        """Sets the NetworkTables prefix used for WPILib tunables before `Logger.start()`."""
+        if not cls.running:
+            cls.tunable_prefix = normalize_nt_prefix(prefix)
+            if cls.tunable_backend is not None:
+                cls.tunable_backend.set_nt_prefix(cls.tunable_prefix)
 
     @classmethod
     def _detect_robot_base(cls) -> None:
@@ -288,6 +307,10 @@ class Logger:
         else:
             cls.output_table = cls.entry.get_subtable("RealOutputs")
             metadata_table = cls.entry.get_subtable("RealMetadata")
+
+        cls.register_tunable_backend()
+        assert cls.tunable_backend is not None
+        cls.tunable_backend.start(cls.has_replay_source())
 
         for key, value in cls.metadata.items():
             metadata_table.put(key, value)
@@ -346,6 +369,10 @@ class Logger:
         if cls.replay_source is not None:
             cls.replay_source.end()
 
+        if cls.tunable_backend is not None:
+            cls.tunable_backend.close()
+            cls.tunable_backend = None
+
         if cls._receiver_thread is not None:
             cls._receiver_thread.shutdown_and_join()
             cls._receiver_thread = None
@@ -391,21 +418,23 @@ class Logger:
         if cls.replay_source is not None:
             LoggedDriverStation.load_from_table(cls.entry.get_subtable("DriverStation"))
 
-        dashboard_start = RobotController.get_monotonic_time()
-        for dash_input in cls.dashboard_inputs:
-            dash_input.periodic()
-        dashboard_end = RobotController.get_monotonic_time()
+        tunable_start = RobotController.get_monotonic_time()
+        if cls.tunable_backend is not None:
+            cls.tunable_backend.update_inputs(
+                cls.entry.get_subtable(LoggedTunableBackend.LOG_TABLE_NAME)
+            )
+        tunable_end = RobotController.get_monotonic_time()
 
         cls.record_output(
             "Logger/EntryUpdateMS", (ds_start - entry_update_start) / 1_000_000.0
         )
         if cls.replay_source is not None:
             cls.record_output(
-                "Logger/DriverStationMS", (dashboard_start - ds_start) / 1_000_000.0
+                "Logger/DriverStationMS", (tunable_start - ds_start) / 1_000_000.0
             )
         cls.record_output(
-            "Logger/DashboardInputsMS",
-            (dashboard_end - dashboard_start) / 1_000_000.0,
+            "Logger/TunableInputsMS",
+            (tunable_end - tunable_start) / 1_000_000.0,
         )
 
     @classmethod
@@ -418,6 +447,9 @@ class Logger:
         """Logs DS/SystemStats/PD/AutoLog/Alerts/Radio/Console and enqueues frame to receivers."""
         if not cls.running:
             return
+
+        if cls.tunable_backend is not None:
+            cls.tunable_backend.post_user_flush()
 
         ds_start = RobotController.get_monotonic_time()
         if cls.replay_source is None:

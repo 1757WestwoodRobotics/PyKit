@@ -24,10 +24,10 @@ Driver Station
 
 Under ``/DriverStation``, PyKit logs alliance/station mode, enabled/autonomous/test/estop state, match info, attached joysticks (up to ``DriverStationBackend.JOYSTICK_PORTS`` buttons, axes, and POVs), and touchpad data. ``RobotMode`` is recorded by enum ``.name``.
 
-Dashboard Inputs
-----------------
+Tunables & Dashboard Inputs
+---------------------------
 
-All :doc:`dashboard inputs <recording_inputs>` (``LoggedNetworkChooser``, ``LoggedNetworkNumber``, ``LoggedNetworkBoolean``, ``LoggedNetworkString``, etc.) write into and replay from ``/DashboardInputs/<key>``.
+All WPILib ``tunables`` entries (``tunables.Selectable``, ``tunables.add_double``, ``tunables.publish``, ``PIDController``, etc.) publish to ``/Tunables`` in NetworkTables by default and record/replay remote tune changes deterministically under ``TunableInputs/`` via :class:`~pykit.loggedtunablebackend.LoggedTunableBackend`. See :doc:`recording_inputs` for details.
 
 Alerts
 ------
@@ -85,5 +85,5 @@ Performance Diagnostics
 PyKit automatically records loop timing and queue metrics (all durations in milliseconds):
 
 * **Robot loop (``LoggedRobot/`` or ``LoggedOpModeRobot/``):** ``FullCycleMS``, ``UserCodeMS``, ``LogPeriodicMS``, ``GCCounts``
-* **Logger breakdown (``Logger/``):** ``EntryUpdateMS``, ``DriverStationMS``, ``DashboardInputsMS``, ``SystemStatsMS``, ``AutoLogOutputMS``, ``AlertLoggerMS``, ``RadioLogMS``, ``ConsoleMS``
+* **Logger breakdown (``Logger/``):** ``EntryUpdateMS``, ``DriverStationMS``, ``TunableInputsMS``, ``SystemStatsMS``, ``AutoLogOutputMS``, ``AlertLoggerMS``, ``RadioLogMS``, ``ConsoleMS``
 * **Receiver pipeline (``Logger/DataReceivers/``):** ``QueuedCycles`` (capacity ``2000``; non-blocking drop in live mode, blocking in replay mode so zero frames are dropped) and ``<Receiver>MS`` per receiver.

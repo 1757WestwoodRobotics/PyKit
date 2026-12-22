@@ -2,7 +2,7 @@ from typing import Optional
 from commands2 import Command, cmd
 from commands2.button import CommandXboxController
 from commands2.sysid import SysIdRoutine
-from pykit.networktables.loggednetworkchooser import LoggedNetworkChooser
+import tunables
 
 import constants
 from commands.drivecommands import DriveCommands
@@ -40,9 +40,8 @@ class RobotContainer:
                 "Launch", self.superstructure.launch().with_timeout(6.0)
             )
 
-        self.autoChooser: LoggedNetworkChooser[Command] = LoggedNetworkChooser(
-            "Auto Choices"
-        )
+        self.autoChooser: tunables.Selectable[Command] = tunables.Selectable()
+        tunables.publish("Auto Choices", self.autoChooser)
         self.autoChooser.add_default("Do Nothing", cmd.none())
         self.autoChooser.add(
             "Launch",
@@ -85,4 +84,4 @@ class RobotContainer:
         self.controller.a().while_true(self.superstructure.eject())
 
     def getAutonomousCommand(self) -> Optional[Command]:
-        return self.autoChooser.get()
+        return self.autoChooser.get_selected()

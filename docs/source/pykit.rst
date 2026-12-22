@@ -60,6 +60,14 @@ pykit.loggedrobot module
    :show-inheritance:
    :undoc-members:
 
+pykit.loggedtunablebackend module
+---------------------------------
+
+.. automodule:: pykit.loggedtunablebackend
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 pykit.logger module
 -------------------
 

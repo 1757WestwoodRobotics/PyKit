@@ -58,26 +58,30 @@ How ``@autolog`` Differs from AdvantageKit (Java)
 * ``@autolog`` attaches ``to_log`` and ``from_log`` methods **directly on the decorated dataclass**—you do not reference a generated ``*AutoLogged`` subclass.
 * Nested ``@autolog`` dataclasses, ``Optional[T]`` / ``T | None``, 1D and 2D ``list`` / ``tuple``, ``list[bytes]``, ``Enum`` / pybind11 enums, ``wpiutil.Color`` / ``Color8Bit``, and ``WPIStruct`` objects (such as ``Pose2d`` and ``Rotation2d``) are supported automatically.
 
-Dashboard Inputs (NetworkTables)
---------------------------------
+Tunables & Dashboard Inputs (``tunables``)
+------------------------------------------
 
-Because WPILib ``2027`` removed ``SmartDashboard`` and ``SendableChooser``, PyKit provides logged NetworkTables inputs under ``pykit.networktables`` that publish under ``/DashboardInputs/<key>`` and replay identically from logs:
+Because WPILib ``2027`` replaced ``SmartDashboard`` and ``SendableChooser`` with the native ``tunables`` API, PyKit automatically registers :class:`~pykit.loggedtunablebackend.LoggedTunableBackend` on ``tunables.TunableRegistry`` inside :class:`~pykit.loggedrobot.LoggedRobot`, :class:`~pykit.loggedopmoderobot.LoggedOpModeRobot`, and :meth:`~pykit.logger.Logger.start`.
 
-* :class:`~pykit.networktables.loggednetworkchooser.LoggedNetworkChooser`: Replacement for ``SendableChooser`` using ``tunables.Selectable`` (``.add``, ``.add_default``, ``.remove``, ``.set_default``, ``.clear``, ``.get``, ``.on_change``).
-* :class:`~pykit.networktables.loggednetworknumber.LoggedNetworkNumber`: Tunable/loggable ``float`` entry.
-* :class:`~pykit.networktables.loggednetworkboolean.LoggedNetworkBoolean`: Tunable/loggable ``bool`` entry.
-* :class:`~pykit.networktables.loggednetworkstring.LoggedNetworkString`: Tunable/loggable ``str`` entry.
-
-All scalar dashboard values support ``.get()``, calling ``instance()``, ``.set(...)``, and ``.set_default(...)``:
+* Standard ``tunables`` entries (``tunables.add_double``, ``tunables.add_boolean``, ``tunables.add_int``, ``tunables.add_long``, ``tunables.add_float``, ``tunables.add``, ``tunables.Selectable``, ``wpimath.PIDController``, ``wpilib.Field2d``, etc.) are logged under ``TunableInputs/`` in live mode and replayed deterministically without reading or writing NetworkTables.
+* All tunables publish to NetworkTables under ``/Tunables`` by default. Call :meth:`~pykit.logger.Logger.set_tunable_prefix` (for example ``Logger.set_tunable_prefix("/Custom")`` or ``""``) before ``Logger.start()`` to customize the NetworkTables prefix.
 
 .. code-block:: python
 
-   from pykit.networktables.loggednetworkchooser import LoggedNetworkChooser
-   from pykit.networktables.loggednetworknumber import LoggedNetworkNumber
+   import tunables
+   from wpimath import PIDController
 
-   auto_chooser: LoggedNetworkChooser[str] = LoggedNetworkChooser("Auto Choices")
+   auto_chooser: tunables.Selectable[str] = tunables.Selectable()
    auto_chooser.add_default("Do Nothing", "none")
    auto_chooser.add("Drive Forward", "forward")
+   tunables.publish("Auto Choices", auto_chooser)
 
-   max_speed = LoggedNetworkNumber("Tuning/MaxSpeed", 3.5)
-   current_limit = max_speed.get()  # or max_speed()
+   max_speed = tunables.add_double("Tuning/MaxSpeed", 3.5)
+   current_limit = max_speed.get()
+
+   pid = PIDController(0.1, 0.0, 0.0)
+   tunables.publish("Flywheel/PID", pid)
+
+.. note::
+
+   Remote NetworkTables tuning writes are coalesced once per cycle during :meth:`~pykit.logger.Logger.periodic_before_user` into ``TunableInputs/`` in sorted canonical path order. Avoid registering custom backends on ``tunables.TunableRegistry`` or mutating tunables from background threads.

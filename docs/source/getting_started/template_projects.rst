@@ -7,7 +7,7 @@ Available Templates
 -------------------
 
 * **``skeleton``**: Minimal :class:`~pykit.loggedrobot.LoggedRobot` starter wiring ``Logger``, ``WPILOGWriter``, ``NT4Publisher``, and ``LOG_PATH`` replay handling.
-* **``diff_drive``**: Command-based differential drivetrain using :class:`~pykit.loggedrobot.LoggedRobot`, ``commands2``, ``DriveIO`` / ``DriveIOSim`` (or real hardware IO), ``@autolog`` inputs, and :class:`~pykit.networktables.loggednetworkchooser.LoggedNetworkChooser`.
+* **``diff_drive``**: Command-based differential drivetrain using :class:`~pykit.loggedrobot.LoggedRobot`, ``commands2``, ``DriveIO`` / ``DriveIOSim`` (or real hardware IO), ``@autolog`` inputs, and ``tunables.Selectable``.
 * **``diff_drive_opmode``**: Differential drivetrain built on :class:`~pykit.loggedopmoderobot.LoggedOpModeRobot` with ``@teleop`` and ``@autonomous`` OpModes auto-discovered from ``src/opmodes/``, plus ``@autolog`` ``DriveIO`` / ``DriveIOSim`` simulation.
 * **``kitbot_2025``**: Complete 2025 KitBot project with command-based drive and roller subsystems configured for PyKit ``2027``.
 * **``kitbot_2026``**: Complete 2026 KitBot project with drive and fuel subsystems configured for PyKit ``2027``.

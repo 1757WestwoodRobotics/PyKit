@@ -3,7 +3,7 @@ from typing import Optional
 from commands2 import Command, cmd
 from commands2.button import CommandXboxController
 from commands2.sysid import SysIdRoutine
-from pykit.networktables.loggednetworkchooser import LoggedNetworkChooser
+import tunables
 from wpilib import get_deploy_directory
 
 import constants
@@ -39,9 +39,8 @@ class RobotContainer:
                 self.drive = Drive(DriveIO(), GyroIO())
                 self.roller = Roller(RollerIO())
 
-        self.autoChooser: LoggedNetworkChooser[Command] = LoggedNetworkChooser(
-            "Auto Choices"
-        )
+        self.autoChooser: tunables.Selectable[Command] = tunables.Selectable()
+        tunables.publish("Auto Choices", self.autoChooser)
         if NamedCommands is not None and AutoBuilder is not None:
             NamedCommands.registerCommand(
                 "Score", self.roller.runPercent(1.0).with_timeout(3.0)
@@ -103,4 +102,4 @@ class RobotContainer:
         )
 
     def getAutonomousCommand(self) -> Optional[Command]:
-        return self.autoChooser.get()
+        return self.autoChooser.get_selected()

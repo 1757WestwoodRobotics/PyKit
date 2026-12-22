@@ -23,7 +23,8 @@ Non-Deterministic Data Sources
 Replay only guarantees identical outputs when all decisions in robot logic depend solely on logged inputs and deterministic PyKit clocks. Avoid reading these sources directly outside an IO layer:
 
 * **Wall / monotonic clocks:** Never use ``time.monotonic()``, ``time.time()``, or ``RobotController.get_monotonic_time()`` in control logic. Use ``Logger.get_timestamp()``, ``RobotController.get_time()``, or ``Timer.get_timestamp()`` instead.
-* **Unlogged NetworkTables reads:** Do not read directly from ``ntcore.NetworkTableInstance`` in control logic; use :doc:`dashboard inputs <../data_flow/recording_inputs>` (``LoggedNetworkChooser``, ``LoggedNetworkNumber``, etc.) or an IO class.
+* **Unlogged NetworkTables reads:** Do not read directly from ``ntcore.NetworkTableInstance`` in control logic; use WPILib's ``tunables`` API (:doc:`Tunables & Dashboard Inputs <../data_flow/recording_inputs>`) or an IO class.
+* **Non-deterministic ``tunables`` usage:** Do not register custom backends on ``tunables.TunableRegistry`` (which replaces PyKit's backend) or access/mutate tunables from background threads.
 * **Local files or environment state:** File reads or environment queries should either run behind an IO class or be recorded at startup via ``Logger.record_metadata(...)``.
 * **Random numbers & unordered iteration:** Seed any RNG deterministically or move randomness into IO. Prefer deterministic ordering when iterating collections whose order affects control outputs.
 * **Vendor high-level kinematics/swerve wrappers:** High-level vendor classes that talk directly to CAN devices inside internal background threads bypass IO logging. Keep vendor SDK calls inside ``*IO`` classes and compute kinematics/odometry in Python robot code.

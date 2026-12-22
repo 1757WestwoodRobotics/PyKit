@@ -3,7 +3,7 @@ from typing import Optional
 from commands2 import Command, cmd
 from commands2.button import CommandXboxController
 from commands2.sysid import SysIdRoutine
-from pykit.networktables.loggednetworkchooser import LoggedNetworkChooser
+import tunables
 from wpilib import get_deploy_directory
 
 import constants
@@ -31,9 +31,8 @@ class RobotContainer:
             case constants.RobotModes.REPLAY:
                 self.drive = Drive(DriveIO(), GyroIO())
 
-        self.autoChooser: LoggedNetworkChooser[Command] = LoggedNetworkChooser(
-            "Auto Choices"
-        )
+        self.autoChooser: tunables.Selectable[Command] = tunables.Selectable()
+        tunables.publish("Auto Choices", self.autoChooser)
         if AutoBuilder is not None:
             auto_folder_path = os.path.join(
                 get_deploy_directory(), "pathplanner", "autos"
@@ -85,4 +84,4 @@ class RobotContainer:
         )
 
     def getAutonomousCommand(self) -> Optional[Command]:
-        return self.autoChooser.get()
+        return self.autoChooser.get_selected()
