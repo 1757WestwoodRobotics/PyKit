@@ -331,3 +331,39 @@ def test_logtable_get_typed_list_float_array():
         "Floats", LogValue.with_type(LogValue.LoggableType.FLOAT_ARRAY, [1.5, 2.5])
     )
     assert table.get_typed_list("Floats", float, []) == [1.5, 2.5]
+
+
+def test_logtable_persistent_reuse_and_type_safety(capsys):
+    LogTable.clear_caches()
+    table = LogTable(1_000_000, "/")
+    table.put("Num", 1.5, unit="m")
+    table.put("Arr", [1.0, 2.0])
+    table.put("NaN", float("nan"))
+    table.put("Pose", Pose2d(1.0, 2.0, Rotation2d(0.5)))
+    table.put("IntFlag", 0)
+
+    first_num = table.data["/Num"]
+    first_arr = table.data["/Arr"]
+    first_nan = table.data["/NaN"]
+    first_pose = table.data["/Pose"]
+
+    # Unchanged values reuse the exact LogValue instance; cloned snapshots stay safe.
+    table.put("Num", 1.5, unit="m")
+    table.put("Arr", [1.0, 2.0])
+    table.put("NaN", float("nan"))
+    table.put("Pose", Pose2d(1.0, 2.0, Rotation2d(0.5)))
+    assert table.data["/Num"] is first_num
+    assert table.data["/Arr"] is first_arr
+    assert table.data["/NaN"] is first_nan
+    assert table.data["/Pose"] is first_pose
+
+    # Unit change with identical value creates a new LogValue without mutating old snapshot.
+    table.put("Num", 1.5, unit="ft")
+    assert table.data["/Num"] is not first_num
+    assert first_num.unit == "m"
+    assert table.data["/Num"].unit == "ft"
+
+    # bool vs int (0 vs False) must still report type mismatch.
+    table.put("IntFlag", False)
+    assert "Failed to insert False for /IntFlag" in capsys.readouterr().out
+    assert table.data["/IntFlag"].log_type == LogValue.LoggableType.INTEGER

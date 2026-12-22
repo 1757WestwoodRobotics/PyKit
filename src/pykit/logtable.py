@@ -1,4 +1,5 @@
 import json
+import math
 import threading
 import time
 import traceback
@@ -9,14 +10,20 @@ from wpiutil import Color, Color8Bit
 from wpiutil import protobuf as wpiprotobuf
 from wpiutil import wpistruct
 
-from pykit.logvalue import LogValue
+from pykit.logvalue import _LIST_TYPE_MAP, _TYPE_MAP, LogValue, typed_values_equal
 
 _T = TypeVar("_T")
 
 _INSERT_FAILURE_LOG_INTERVAL_SECS = 5.0
 _MAX_RECURSION_DEPTH = 100
-_FAST_PRIMITIVES = frozenset((bool, int, float, str, bytes))
 _last_insert_failure_times: dict[str, float] = {}
+_CLASS_DISPATCH_CACHE: dict[type[Any], tuple[int, Any]] = {}
+_DISPATCH_STRUCT = 1
+_DISPATCH_PROTO = 2
+_DISPATCH_TELEMETRY = 3
+_DISPATCH_TO_LOG = 4
+_DISPATCH_COLOR = 5
+_DISPATCH_OTHER = 6
 _BRIDGE_PREFIX = "/_pykit_bridge"
 _BRIDGE_LOCK = threading.Lock()
 _bridge_backend: Optional["_LogTableTelemetryBackend"] = None
@@ -47,6 +54,33 @@ def _is_telemetry_loggable(value: Any) -> bool:
     return bool(_TELEMETRY_LOGGABLE_TYPES) and isinstance(
         value, _TELEMETRY_LOGGABLE_TYPES
     )
+
+
+def _get_class_dispatch(cls: type[Any]) -> tuple[int, Any]:
+    cached = _CLASS_DISPATCH_CACHE.get(cls)
+    if cached is not None:
+        return cached
+    if cls is Color or cls is Color8Bit:
+        entry: tuple[int, Any] = (_DISPATCH_COLOR, None)
+    elif hasattr(cls, "WPIStruct"):
+        type_name = wpistruct.get_type_name(cls)
+        type_str = "struct:" + type_name
+        entry = (
+            _DISPATCH_STRUCT,
+            (type_str, type_str + "[]", "/.schema/" + type_str),
+        )
+    elif (proto_ser := wpiprotobuf.get_serializer(cls)) is not None:
+        proto_type_str = wpiprotobuf.get_type_string(proto_ser.message_type)
+        schema_key = "/.schema/proto:" + proto_ser.message_type.DESCRIPTOR.file.name
+        entry = (_DISPATCH_PROTO, (proto_ser, proto_type_str, schema_key))
+    elif _TELEMETRY_LOGGABLE_TYPES and issubclass(cls, _TELEMETRY_LOGGABLE_TYPES):
+        entry = (_DISPATCH_TELEMETRY, None)
+    elif hasattr(cls, "to_log"):
+        entry = (_DISPATCH_TO_LOG, None)
+    else:
+        entry = (_DISPATCH_OTHER, None)
+    _CLASS_DISPATCH_CACHE[cls] = entry
+    return entry
 
 
 def _decode_unit_property(raw: str) -> str:
@@ -284,8 +318,9 @@ class LogTable:
 
     @staticmethod
     def clear_caches() -> None:
-        """Clears module-level telemetry bridge and failure-throttle caches."""
+        """Clears module-level telemetry bridge, class dispatch, and failure-throttle caches."""
         _last_insert_failure_times.clear()
+        _CLASS_DISPATCH_CACHE.clear()
         with _BRIDGE_LOCK:
             if _bridge_backend is not None:
                 _bridge_backend.type_cache.clear()
@@ -368,40 +403,110 @@ class LogTable:
         """Puts a value, struct, protobuf, `TelemetryLoggable`, or 2D sequence into the table."""
         if value is None:
             return
-        if type(value) in _FAST_PRIMITIVES or isinstance(value, (Color, Color8Bit)):
-            self.put_value(key, LogValue(value, type_str, unit))
+        val_type = type(value)
+        prim_type = _TYPE_MAP.get(val_type)
+        if prim_type is not None:
+            full_key = self.prefix + key
+            current_val = self.data.get(full_key)
+            if current_val is not None:
+                if (
+                    current_val.log_type != prim_type
+                    or current_val.custom_type != type_str
+                ):
+                    self._report_insert_failure(
+                        full_key, value, prim_type, type_str, current_val
+                    )
+                    return
+                if current_val.unit == unit:
+                    # pylint: disable-next=unidiomatic-typecheck
+                    if type(current_val.value) is val_type and (
+                        current_val.value == value
+                        or (
+                            val_type is float
+                            and math.isnan(value)
+                            and math.isnan(current_val.value)
+                        )
+                    ):
+                        return
+            lv = LogValue.__new__(LogValue)
+            lv.log_type = prim_type
+            lv.value = value
+            lv.custom_type = type_str
+            lv.unit = unit
+            self.data[full_key] = lv
             return
-        if hasattr(value, "WPIStruct"):
-            self.add_struct_schema(value, set())
-            log_value = LogValue.with_type(
-                LogValue.LoggableType.RAW,
-                wpistruct.pack(value),
-                "struct:" + wpistruct.get_type_name(value.__class__),
-                unit,
-            )
-            self.put_value(key, log_value)
-        elif (proto_ser := wpiprotobuf.get_serializer(value.__class__)) is not None:
-            self.add_proto_schema(proto_ser.message_type)
-            log_value = LogValue.with_type(
-                LogValue.LoggableType.RAW,
-                proto_ser.serialize(value),
-                wpiprotobuf.get_type_string(proto_ser.message_type),
-                unit,
-            )
-            self.put_value(key, log_value)
-        elif _is_telemetry_loggable(value):
+        if val_type is list or val_type is tuple:
+            self._put_sequence(key, value, type_str, unit)
+            return
+
+        kind, extra = _get_class_dispatch(val_type)
+        if kind == _DISPATCH_STRUCT:
+            struct_type_str, _, schema_key = extra
+            if schema_key not in self.data:
+                self.add_struct_schema(value, set())
+            self._put_cached_raw(key, wpistruct.pack(value), struct_type_str, unit)
+        elif kind == _DISPATCH_PROTO:
+            proto_ser, proto_type_str, schema_key = extra
+            if schema_key not in self.data:
+                self.add_proto_schema(proto_ser.message_type)
+            self._put_cached_raw(key, proto_ser.serialize(value), proto_type_str, unit)
+        elif kind == _DISPATCH_TELEMETRY:
             _write_telemetry_loggable(self, key, value, unit)
-        elif hasattr(value, "to_log"):
+        elif kind == _DISPATCH_TO_LOG:
             if self.depth > _MAX_RECURSION_DEPTH:
                 print(
                     f"[PyKit] Detected recursive table structure when logging {self.prefix}{key}."
                 )
                 return
             value.to_log(self, key)
-        elif isinstance(value, (list, tuple)):
-            self._put_sequence(key, value, type_str, unit)
         else:
             self.put_value(key, LogValue(value, type_str, unit))
+
+    def _put_cached_raw(
+        self,
+        key: str,
+        raw_bytes: bytes,
+        custom_type: str,
+        unit: Optional[str],
+    ) -> None:
+        full_key = self.prefix + key
+        current_val = self.data.get(full_key)
+        if (
+            current_val is not None
+            and current_val.log_type == LogValue.LoggableType.RAW
+            and current_val.custom_type == custom_type
+            and current_val.unit == unit
+            and current_val.value == raw_bytes
+        ):
+            return
+        self.put_value(
+            key,
+            LogValue.with_type(LogValue.LoggableType.RAW, raw_bytes, custom_type, unit),
+        )
+
+    def _put_homogeneous_sequence(
+        self,
+        key: str,
+        value: list[Any] | tuple[Any, ...],
+        list_log_type: LogValue.LoggableType,
+        type_str: str,
+        unit: Optional[str],
+    ) -> None:
+        full_key = self.prefix + key
+        current_val = self.data.get(full_key)
+        seq = list(value)
+        if current_val is not None:
+            if (
+                current_val.log_type != list_log_type
+                or current_val.custom_type != type_str
+            ):
+                self._report_insert_failure(
+                    full_key, seq, list_log_type, type_str, current_val
+                )
+                return
+            if current_val.unit == unit and typed_values_equal(seq, current_val.value):
+                return
+        self.data[full_key] = LogValue.with_type(list_log_type, seq, type_str, unit)
 
     def _put_sequence(
         self,
@@ -421,28 +526,30 @@ class LogTable:
             )
             return
 
-        if is_wpistruct_array(value):
-            seq = list(value) if isinstance(value, tuple) else value
-            self.add_struct_schema(seq[0], set())
-            log_value = LogValue.with_type(
-                LogValue.LoggableType.RAW,
-                wpistruct.pack_array(seq),
-                "struct:" + wpistruct.get_type_name(seq[0].__class__) + "[]",
-                unit,
-            )
-            self.put_value(key, log_value)
+        first = value[0]
+        first_type = type(first)
+        list_log_type = _LIST_TYPE_MAP.get(first_type)
+        # pylint: disable-next=unidiomatic-typecheck
+        if list_log_type is not None and all(type(x) is first_type for x in value):
+            self._put_homogeneous_sequence(key, value, list_log_type, type_str, unit)
             return
 
-        first = value[0]
-        if isinstance(first, (bytes, bytearray, memoryview)) and all(
+        first_kind, first_extra = _get_class_dispatch(first_type)
+        if first_kind == _DISPATCH_STRUCT:
+            _, struct_arr_type_str, schema_key = first_extra
+            if schema_key not in self.data:
+                self.add_struct_schema(first, set())
+            seq = list(value) if isinstance(value, tuple) else value
+            self._put_cached_raw(
+                key, wpistruct.pack_array(seq), struct_arr_type_str, unit
+            )
+        elif isinstance(first, (bytes, bytearray, memoryview)) and all(
             isinstance(x, (bytes, bytearray, memoryview)) for x in value
         ):
             self.put(f"{key}/length", len(value))
             for idx, item in enumerate(value):
                 self.put(f"{key}/{idx}", item, type_str=type_str, unit=unit)
-            return
-
-        if isinstance(first, (list, tuple)) and all(
+        elif isinstance(first, (list, tuple)) and all(
             isinstance(x, (list, tuple)) for x in value
         ):
             self.put(f"{key}/length", len(value))
@@ -471,9 +578,8 @@ class LogTable:
                             LogValue.LoggableType.INTEGER_ARRAY, [], type_str, unit
                         ),
                     )
-            return
-
-        self.put_value(key, LogValue(value, type_str, unit))
+        else:
+            self.put_value(key, LogValue(value, type_str, unit))
 
     def _infer_row_template(
         self,
@@ -493,6 +599,34 @@ class LogTable:
                 )
             return LogValue(row, type_str, unit)
         return None
+
+    def _report_insert_failure(
+        self,
+        full_key: str,
+        attempted_val: Any,
+        log_type: LogValue.LoggableType,
+        custom_type: str,
+        current_val: LogValue,
+    ) -> None:
+        now = time.monotonic()
+        last_logged = _last_insert_failure_times.get(full_key)
+        if (
+            last_logged is None
+            or (now - last_logged) >= _INSERT_FAILURE_LOG_INTERVAL_SECS
+        ):
+            _last_insert_failure_times[full_key] = now
+            stack = "".join(traceback.format_stack())
+            expected = (
+                f"{current_val.log_type} ({current_val.custom_type})"
+                if current_val.custom_type
+                else str(current_val.log_type)
+            )
+            attempted = f"{log_type} ({custom_type})" if custom_type else str(log_type)
+            print(
+                f"Failed to insert {attempted_val} for {full_key}: "
+                f"attempted {attempted} but type is {expected}\n{stack}",
+                end="",
+            )
 
     def put_value(self, key: str, log_value: LogValue) -> None:
         """Puts a pre-constructed `LogValue` into the table."""
@@ -516,29 +650,13 @@ class LogTable:
         ):
             self.data[full_key] = log_value
         else:
-            now = time.monotonic()
-            last_logged = _last_insert_failure_times.get(full_key)
-            if (
-                last_logged is None
-                or (now - last_logged) >= _INSERT_FAILURE_LOG_INTERVAL_SECS
-            ):
-                _last_insert_failure_times[full_key] = now
-                stack = "".join(traceback.format_stack())
-                expected = (
-                    f"{current_val.log_type} ({current_val.custom_type})"
-                    if current_val.custom_type
-                    else str(current_val.log_type)
-                )
-                attempted = (
-                    f"{log_value.log_type} ({log_value.custom_type})"
-                    if log_value.custom_type
-                    else str(log_value.log_type)
-                )
-                print(
-                    f"Failed to insert {log_value.value} for {full_key}: "
-                    f"attempted {attempted} but type is {expected}\n{stack}",
-                    end="",
-                )
+            self._report_insert_failure(
+                full_key,
+                log_value.value,
+                log_value.log_type,
+                log_value.custom_type,
+                current_val,
+            )
 
     def get(self, key: str, default_value: Any) -> Any:
         """Gets a raw value from the table."""
