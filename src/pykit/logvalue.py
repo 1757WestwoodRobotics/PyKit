@@ -1,4 +1,5 @@
 from enum import Enum
+import math
 from typing import Any, Optional
 
 from wpiutil import Color, Color8Bit
@@ -76,6 +77,11 @@ class LogValue:
             else:
                 first_elem_type = type(seq[0])
                 if first_elem_type in _LIST_TYPE_MAP and all(
+                    type(x) is first_elem_type  # pylint: disable=unidiomatic-typecheck
+                    for x in seq
+                ):
+                    self.log_type = _LIST_TYPE_MAP[first_elem_type]
+                elif first_elem_type in _LIST_TYPE_MAP and all(
                     isinstance(x, first_elem_type)
                     and not (first_elem_type is int and isinstance(x, bool))
                     for x in seq
@@ -200,3 +206,19 @@ _WPILOG_LOOKUP = {t: LogValue.LoggableType(i + 1) for i, t in enumerate(_WPILOG_
 _WPILOG_LOOKUP["json"] = LogValue.LoggableType.STRING
 _NT4_LOOKUP = {t: LogValue.LoggableType(i + 1) for i, t in enumerate(_NT4_TYPES)}
 _NT4_LOOKUP["json"] = LogValue.LoggableType.STRING
+
+
+def typed_values_equal(a: Any, b: Any) -> bool:
+    """Fast comparison when `a` and `b` already have the same `LoggableType`."""
+    if a is b:
+        return True
+    ta = type(a)
+    if ta is float:
+        return a == b or (math.isnan(a) and math.isnan(b))
+    if ta is list:
+        if len(a) != len(b):
+            return False
+        if a == b:
+            return True
+        return all(typed_values_equal(x, y) for x, y in zip(a, b))
+    return bool(a == b)
