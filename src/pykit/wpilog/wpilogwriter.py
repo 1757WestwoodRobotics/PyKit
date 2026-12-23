@@ -25,8 +25,19 @@ _MOUNT_CHECK_PERIOD_NS = 250_000_000
 _MOUNT_TIMEOUT_NS = 15_000_000_000
 
 
-def _format_unit_metadata(unit: str) -> str:
-    return json.dumps({"source": "PyKit", "unit": unit}, separators=(",", ":"))
+def _build_metadata_json(
+    field_metadata: Optional[dict[str, Any]], unit: Optional[str]
+) -> str:
+    if not field_metadata and unit is None:
+        return wpilogconstants.entry_metadata
+    props: dict[str, Any] = {"source": "PyKit"}
+    if field_metadata:
+        for prop, value in field_metadata.items():
+            if prop != "source":
+                props[prop] = value
+    if unit is not None and "unit" not in props:
+        props["unit"] = unit
+    return json.dumps(props, separators=(",", ":"))
 
 
 def _sanitize_event_name(event_name: str) -> str:
@@ -97,7 +108,7 @@ class WPILOGWriter(LogDataReceiver):
         self._log_match_text = ""
         self.entry_ids: dict[str, int] = {}
         self.entry_types: dict[str, LogValue.LoggableType] = {}
-        self.entry_units: dict[str, str] = {}
+        self.entry_metadata: dict[str, str] = {}
         self.last_values: dict[str, Any] = {}
         self._last_log_values: dict[str, LogValue] = {}
         self._append_dispatch: tuple[Any, ...] = ()
@@ -145,7 +156,7 @@ class WPILOGWriter(LogDataReceiver):
         self.timestamp_id = self.log.start(
             self.timestamp_key,
             LogValue.LoggableType.INTEGER.get_wpilog_type(),
-            _format_unit_metadata("nanoseconds"),
+            _build_metadata_json(None, "nanoseconds"),
             0,
         )
         self._append_dispatch = (
@@ -167,7 +178,7 @@ class WPILOGWriter(LogDataReceiver):
         """Prepares internal state and opens the `.wpilog` file or waits for USB mount."""
         self.entry_ids = {}
         self.entry_types = {}
-        self.entry_units = {}
+        self.entry_metadata = {}
         self.last_values = {}
         self._last_log_values = {}
         self._log_date = None
@@ -312,25 +323,21 @@ class WPILOGWriter(LogDataReceiver):
 
         entry_ids = self.entry_ids
         entry_types = self.entry_types
-        entry_units = self.entry_units
+        entry_metadata = self.entry_metadata
         last_values = self.last_values
         last_log_values = self._last_log_values
         dispatch = self._append_dispatch
+        all_metadata = table.get_all_metadata(False)
 
         for key, new_value in table.data.items():
-            if new_value is last_log_values.get(key):
+            field_metadata = all_metadata.get(key)
+            if new_value is last_log_values.get(key) and field_metadata is None:
                 continue
-
             val = new_value.value
             field_type = new_value.log_type
+            metadata = _build_metadata_json(field_metadata, new_value.unit)
 
             if key not in entry_ids:
-                field_unit = new_value.unit
-                metadata = (
-                    wpilogconstants.entry_metadata
-                    if field_unit is None
-                    else _format_unit_metadata(field_unit)
-                )
                 entry_id = self.log.start(
                     key,
                     new_value.get_wpilog_type(),
@@ -339,8 +346,7 @@ class WPILOGWriter(LogDataReceiver):
                 )
                 entry_ids[key] = entry_id
                 entry_types[key] = field_type
-                if field_unit is not None:
-                    entry_units[key] = field_unit
+                entry_metadata[key] = metadata
 
                 last_values[key] = val
                 last_log_values[key] = new_value
@@ -354,24 +360,16 @@ class WPILOGWriter(LogDataReceiver):
                     continue
 
                 entry_id = entry_ids[key]
-                field_unit = new_value.unit
-                unit_changed = (
-                    field_unit is not None and entry_units.get(key) != field_unit
-                )
-                if unit_changed and field_unit is not None:
-                    self.log.set_metadata(
-                        entry_id,
-                        _format_unit_metadata(field_unit),
-                        timestamp,
-                    )
-                    entry_units[key] = field_unit
+                if metadata != entry_metadata.get(key):
+                    self.log.set_metadata(entry_id, metadata, timestamp)
+                    entry_metadata[key] = metadata
 
                 old_val = last_values.get(key, _SENTINEL)
                 if old_val is _SENTINEL or not typed_values_equal(val, old_val):
                     last_values[key] = val
                     last_log_values[key] = new_value
                     dispatch[field_type.value](entry_id, val, timestamp)
-                elif not unit_changed:
+                else:
                     last_log_values[key] = new_value
 
         self.log.flush()

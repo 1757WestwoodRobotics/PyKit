@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Optional
 
 from ntcore import (
     GenericPublisher,
@@ -25,7 +25,7 @@ class NT4Publisher(LogDataReceiver):
     timestamp_publisher: IntegerPublisher
     publishers: dict[str, GenericPublisher]
     entry_types: dict[str, LogValue.LoggableType]
-    units: dict[str, str]
+    published_metadata: dict[str, dict[str, Any]]
     last_values: dict[str, Any]
     _last_log_values: dict[str, LogValue]
     topic_keys: dict[str, str]
@@ -39,7 +39,7 @@ class NT4Publisher(LogDataReceiver):
         ).publish_ex("int", _TIMESTAMP_PROPS, _SEND_ALL_OPTIONS)
         self.publishers = {}
         self.entry_types = {}
-        self.units = {}
+        self.published_metadata = {}
         self.last_values = {}
         self._last_log_values = {}
         self.topic_keys = {}
@@ -53,9 +53,9 @@ class NT4Publisher(LogDataReceiver):
         last_log_values = self._last_log_values
         publishers = self.publishers
         entry_types = self.entry_types
-        units = self.units
         pykit_table = self.pykit_table
         topic_keys = self.topic_keys
+        all_metadata = table.get_all_metadata(False)
 
         for raw_key, new_value in table.data.items():
             if new_value is last_log_values.get(raw_key):
@@ -77,8 +77,13 @@ class NT4Publisher(LogDataReceiver):
 
             old_val = last_values.get(raw_key, _SENTINEL)
             if old_val is not _SENTINEL and typed_values_equal(val, old_val):
-                if new_value.unit == units.get(topic_keys.get(raw_key, "")):
-                    last_log_values[raw_key] = new_value
+                if (topic_key := topic_keys.get(raw_key)) is not None and (
+                    topic_key in publishers
+                ):
+                    self._sync_metadata(
+                        topic_key, all_metadata.get(raw_key), new_value.unit
+                    )
+                last_log_values[raw_key] = new_value
                 continue
             last_values[raw_key] = val
             last_log_values[raw_key] = new_value
@@ -89,7 +94,6 @@ class NT4Publisher(LogDataReceiver):
                 topic_key = raw_key[1:] if raw_key.startswith("/") else raw_key
                 topic_keys[raw_key] = topic_key
 
-            unit = new_value.unit
             publisher = publishers.get(topic_key)
             if publisher is None:
                 topic = pykit_table.get_topic(topic_key)
@@ -97,12 +101,7 @@ class NT4Publisher(LogDataReceiver):
                     nt4_type, _IMMUTABLE_PROPS, _SEND_ALL_OPTIONS
                 )
                 publishers[topic_key] = publisher
-                if unit is not None:
-                    topic.set_property("unit", unit)
-                    units[topic_key] = unit
-            elif unit is not None and units.get(topic_key) != unit:
-                pykit_table.get_topic(topic_key).set_property("unit", unit)
-                units[topic_key] = unit
+            self._sync_metadata(topic_key, all_metadata.get(raw_key), new_value.unit)
 
             match new_value.log_type:
                 case LogValue.LoggableType.RAW:
@@ -127,3 +126,33 @@ class NT4Publisher(LogDataReceiver):
                     publisher.set_double_array(val, timestamp)
                 case LogValue.LoggableType.STRING_ARRAY:
                     publisher.set_string_array(val, timestamp)
+
+    def _sync_metadata(
+        self,
+        topic_key: str,
+        field_metadata: Optional[dict[str, Any]],
+        unit: Optional[str],
+    ) -> None:
+        """Publishes any new or updated metadata properties for an NT4 topic."""
+        desired: dict[str, Any] = {}
+        if field_metadata:
+            desired.update(field_metadata)
+        if unit is not None and "unit" not in desired:
+            desired["unit"] = unit
+        if not desired:
+            return
+
+        prev = self.published_metadata.get(topic_key)
+        if prev == desired:
+            return
+
+        topic = self.pykit_table.get_topic(topic_key)
+        for prop, value in desired.items():
+            if (
+                prev is None
+                or prop not in prev
+                or type(prev[prop]) is not type(value)
+                or prev[prop] != value
+            ):
+                topic.set_property(prop, value)
+        self.published_metadata[topic_key] = desired

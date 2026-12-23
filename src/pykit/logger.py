@@ -315,17 +315,19 @@ class Logger:
         for key, value in cls.metadata.items():
             metadata_table.put(key, value)
 
-        if cls.check_console and not cls._console_wrapped:
-            try:
-                cls._orig_stdout = sys.stdout
-                cls._orig_stderr = sys.stderr
-                cls._console_stdout = _ConsoleRecorder(cls._orig_stdout)
-                cls._console_stderr = _ConsoleRecorder(cls._orig_stderr)
-                sys.stdout = cls._console_stdout
-                sys.stderr = cls._console_stderr
-                cls._console_wrapped = True
-            except (AttributeError, RuntimeError, TypeError):
-                pass
+        if cls.check_console:
+            cls.output_table.set_metadata("Console", "clearEmpty", True)
+            if not cls._console_wrapped:
+                try:
+                    cls._orig_stdout = sys.stdout
+                    cls._orig_stderr = sys.stderr
+                    cls._console_stdout = _ConsoleRecorder(cls._orig_stdout)
+                    cls._console_stderr = _ConsoleRecorder(cls._orig_stderr)
+                    sys.stdout = cls._console_stdout
+                    sys.stderr = cls._console_stderr
+                    cls._console_wrapped = True
+                except (AttributeError, RuntimeError, TypeError):
+                    pass
 
         cls._receiver_thread = ReceiverThread(cls.data_receivers)
         cls._receiver_thread.start()
@@ -477,8 +479,7 @@ class Logger:
             out_chunk = cls._console_stdout.drain() if cls._console_stdout else ""
             err_chunk = cls._console_stderr.drain() if cls._console_stderr else ""
             combined = out_chunk + err_chunk + (extra_console_data or "")
-            if combined:
-                cls.record_output("Console", combined.strip())
+            cls.record_output("Console", combined.strip())
         elif extra_console_data:
             cls.record_output("Console", extra_console_data.strip())
 

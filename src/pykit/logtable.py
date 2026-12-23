@@ -293,18 +293,20 @@ def _write_telemetry_loggable(
 class LogTable:
     """Timestamped table of log entries for a single robot loop cycle."""
 
-    __slots__ = ("prefix", "depth", "_timestamp", "data")
+    __slots__ = ("prefix", "depth", "_timestamp", "data", "metadata")
 
     prefix: str
     depth: int
     _timestamp: int
     data: dict[str, LogValue]
+    metadata: dict[str, dict[str, Any]]
 
     def __init__(self, timestamp: int, prefix: str = "/") -> None:
         self._timestamp = timestamp
         self.prefix = prefix
         self.depth = 0
         self.data = {}
+        self.metadata = {}
 
     @staticmethod
     def clone(source: "LogTable") -> "LogTable":
@@ -314,6 +316,7 @@ class LogTable:
         new_table.prefix = source.prefix
         new_table.depth = source.depth
         new_table.data = source.data.copy()
+        new_table.metadata = source.metadata.copy()
         return new_table
 
     @staticmethod
@@ -903,5 +906,44 @@ class LogTable:
         """Creates a child `LogTable` sharing `self.data` with an extended prefix."""
         subtable = LogTable(self._timestamp, self.prefix + subtable_prefix + "/")
         subtable.data = self.data
+        subtable.metadata = self.metadata
         subtable.depth = self.depth + 1
         return subtable
+
+    def set_metadata(self, key: str, prop: str, value: Any) -> None:
+        """Sets a JSON-serializable metadata property for a field."""
+        if not key or not prop or value is None:
+            return
+        if isinstance(value, float) and not math.isfinite(value):
+            return
+        full_key = self.prefix + key
+        existing = self.metadata.get(full_key)
+        if (
+            existing is not None
+            and prop in existing
+            and type(existing[prop]) is type(value)
+            and existing[prop] == value
+        ):
+            return
+        updated = {} if existing is None else existing.copy()
+        updated[prop] = value
+        self.metadata[full_key] = updated
+
+    def get_metadata(self, key: str) -> Optional[dict[str, Any]]:
+        """Returns a copy of metadata properties for a field, or None if unset."""
+        val = self.metadata.get(self.prefix + key)
+        return val.copy() if val is not None else None
+
+    def get_all_metadata(
+        self, subtable_only: bool = False
+    ) -> dict[str, dict[str, Any]]:
+        """Returns all field metadata maps, optionally filtered and stripped by prefix."""
+        if not subtable_only:
+            return self.metadata
+        pref = self.prefix
+        pref_len = len(pref)
+        return {
+            key[pref_len:]: value
+            for key, value in self.metadata.items()
+            if key.startswith(pref)
+        }
