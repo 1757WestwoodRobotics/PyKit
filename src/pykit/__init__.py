@@ -6,6 +6,7 @@ from pykit.autolog import (
     autologgable_output,
 )
 from pykit.logdatareceiver import LogDataReceiver
+from pykit.logfileutil import LogFileUtil
 from pykit.loggedopmoderobot import LoggedOpModeRobot
 from pykit.loggedrobot import LoggedRobot
 from pykit.logger import Logger
@@ -25,5 +26,6 @@ __all__ = [
     "AutoLogInputManager",
     "AutoLogOutputManager",
     "LogDataReceiver",
+    "LogFileUtil",
     "LogReplaySource",
 ]

@@ -44,6 +44,15 @@ pykit.logdatareceiver module
    :show-inheritance:
    :undoc-members:
 
+pykit.logfileutil module
+------------------------
+
+.. automodule:: pykit.logfileutil
+   :members:
+   :no-index:
+   :show-inheritance:
+   :undoc-members:
+
 pykit.loggedopmoderobot module
 ------------------------------
 
