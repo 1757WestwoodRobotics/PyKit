@@ -13,6 +13,12 @@ except PackageNotFoundError:
     _PYKIT_VERSION = "dev"
 
 
+_RUNTIME_TYPE_NAMES = {
+    hal.RuntimeType.SYSTEMCORE: "Systemcore",
+    hal.RuntimeType.SIMULATION: "Simulation",
+}
+
+
 class LoggedSystemStats:
     """Logs SystemCore controller diagnostics, framework versions, and NT4 clients."""
 
@@ -45,12 +51,19 @@ class LoggedSystemStats:
         table.put(
             "BatteryVoltage", float(RobotController.get_battery_voltage()), unit="volts"
         )
+        table.put("SystemActive", bool(RobotController.is_sys_active()))
         table.put("3v3Current", float(RobotController.get_current_3v3()), unit="amps")
         table.put(
             "CPU/Temperature", float(RobotController.get_cpu_temp()), unit="celsius"
         )
 
         table.put("TeamNumber", RobotController.get_team_number())
+        table.put("SerialNumber", RobotController.get_serial_number())
+        table.put(
+            "RuntimeType",
+            _RUNTIME_TYPE_NAMES.get(hal.get_runtime_type(), "Unknown"),
+        )
+        table.put("CommsDisableCount", RobotController.get_comms_disable_count())
         table.put("EpochTimeValid", bool(RobotController.is_system_time_valid()))
         table.put("Faults/Brownout", hal.get_browned_out()[0] != 0)
 
