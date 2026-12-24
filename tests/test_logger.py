@@ -4,6 +4,7 @@ import io
 import socket
 import sys
 import threading
+from types import SimpleNamespace
 import urllib.error
 import urllib.request
 
@@ -443,13 +444,14 @@ def test_radiologger_url_resolution_json_minification_and_end_reset(monkeypatch)
     # Missing fcntl (Windows) returns None cleanly
     monkeypatch.setitem(sys.modules, "fcntl", None)
     assert _get_status_url() is None
-    monkeypatch.delitem(sys.modules, "fcntl")
 
-    import fcntl as real_fcntl  # pylint: disable=import-outside-toplevel
-
-    monkeypatch.setattr(socket, "if_nameindex", lambda: [(1, "lo"), (2, "eth0")])
     fake_ioctl_result = b"\x00" * 20 + bytes([10, 17, 57, 5]) + b"\x00" * 20
-    monkeypatch.setattr(real_fcntl, "ioctl", lambda *_args: fake_ioctl_result)
+    monkeypatch.setitem(
+        sys.modules,
+        "fcntl",
+        SimpleNamespace(ioctl=lambda *_args: fake_ioctl_result),
+    )
+    monkeypatch.setattr(socket, "if_nameindex", lambda: [(1, "lo"), (2, "eth0")])
     assert _get_status_url() == "http://10.17.57.1/status"
 
     class _FakeResp(io.BytesIO):

@@ -1,4 +1,5 @@
 import lzma
+import os
 import struct
 import time
 from typing import BinaryIO, Sequence
@@ -36,10 +37,11 @@ class WPILOGEncoder:
     """Writes WPILOG v1 binary records into an XZ-compressed `.wpilogxz` stream."""
 
     def __init__(self, filename: str, extra_header: str = "", preset: int = 0) -> None:
+        self._filename = filename
         self._preset = max(_MIN_PRESET, min(_MAX_PRESET, preset))
         # File remains open across log cycles until stop() closes it.
         self._file: BinaryIO | None = open(  # pylint: disable=consider-using-with
-            filename, "wb"
+            self._filename, "wb"
         )
         self._compressor = lzma.LZMACompressor(
             format=lzma.FORMAT_XZ, preset=self._preset
@@ -196,6 +198,25 @@ class WPILOGEncoder:
             or (now_ns - self._last_xz_flush_ns) >= _XZ_FLUSH_INTERVAL_NS
         ):
             self._rotate_xz_stream()
+
+    def rename(self, new_path: str) -> None:
+        """Closes the active XZ stream, renames the file to `new_path`, and reopens it."""
+        if self._stopped or self._file is None:
+            os.rename(self._filename, new_path)
+            self._filename = new_path
+            return
+        self._rotate_xz_stream()
+        self._file.close()
+        self._file = None
+        try:
+            os.rename(self._filename, new_path)
+        except OSError:
+            self._file = open(  # pylint: disable=consider-using-with
+                self._filename, "ab"
+            )
+            raise
+        self._filename = new_path
+        self._file = open(self._filename, "ab")  # pylint: disable=consider-using-with
 
     def stop(self) -> None:
         """Flushes all pending records, finishes the XZ stream, and closes the file."""
