@@ -105,13 +105,13 @@ class Logger:
     _receiver_queue_warning_start_ns: int | None = None
     _last_receiver_queue_warning_ns: int = -(10**18)
     _receiver_queue_alert = Alert(
-        "AdvantageKit",
+        "PyKit",
         "receiver-queue",
         "Log data receivers are not keeping up, some PyKit data will be lost.",
         Alert.Level.MEDIUM,
     )
     _receiver_queue_warning_alert = Alert(
-        "AdvantageKit",
+        "PyKit",
         "receiver-queue-warning",
         "Log data receivers are falling behind.",
         Alert.Level.LOW,

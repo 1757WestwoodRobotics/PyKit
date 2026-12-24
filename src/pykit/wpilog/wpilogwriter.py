@@ -61,7 +61,7 @@ class WPILOGWriter(LogDataReceiver):
     log: Any
 
     _failed_alert = Alert(
-        "AdvantageKit",
+        "PyKit",
         "wpilog-failed",
         "Failed to start WPILOG logging, no data will be saved.",
         Alert.Level.MEDIUM,
