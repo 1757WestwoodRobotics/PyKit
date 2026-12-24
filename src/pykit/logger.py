@@ -1,3 +1,4 @@
+import atexit
 import gc
 import inspect
 import os
@@ -430,44 +431,47 @@ class Logger:
             return
         cls.running = False
 
-        if cls._console_wrapped:
-            try:
-                if cls._orig_stdout is not None:
-                    sys.stdout = cls._orig_stdout
-                if cls._orig_stderr is not None:
-                    sys.stderr = cls._orig_stderr
-            except (AttributeError, RuntimeError):
-                pass
-            cls._console_wrapped = False
-            if cls._console_stdout is not None:
-                cls._console_stdout.close_capture()
-            if cls._console_stderr is not None:
-                cls._console_stderr.close_capture()
-            cls._console_stdout = None
-            cls._console_stderr = None
-            cls._orig_stdout = None
-            cls._orig_stderr = None
+        try:
+            if cls._console_wrapped:
+                try:
+                    if cls._orig_stdout is not None:
+                        sys.stdout = cls._orig_stdout
+                    if cls._orig_stderr is not None:
+                        sys.stderr = cls._orig_stderr
+                except (AttributeError, RuntimeError):
+                    pass
+                cls._console_wrapped = False
+                if cls._console_stdout is not None:
+                    cls._console_stdout.close_capture()
+                if cls._console_stderr is not None:
+                    cls._console_stderr.close_capture()
+                cls._console_stdout = None
+                cls._console_stderr = None
+                cls._orig_stdout = None
+                cls._orig_stderr = None
 
-        if cls.replay_source is not None:
-            cls.replay_source.end()
+            if cls.replay_source is not None:
+                cls.replay_source.end()
 
-        if cls.tunable_backend is not None:
-            cls.tunable_backend.close()
-            cls.tunable_backend = None
+            if cls.tunable_backend is not None:
+                cls.tunable_backend.close()
+                cls.tunable_backend = None
 
-        if cls._receiver_thread is not None:
-            cls._receiver_thread.shutdown_and_join()
-            cls._receiver_thread = None
-
-        LoggedSystemStats.end()
-        RadioLogger.end()
-        if cls._orig_get_time is not None:
-            RobotController.get_time = cls._orig_get_time  # type: ignore[method-assign]
-            cls._orig_get_time = None
-        if cls._orig_timer_get_timestamp is not None:
-            Timer.get_timestamp = cls._orig_timer_get_timestamp  # type: ignore[method-assign]
-            cls._orig_timer_get_timestamp = None
-        wpiutil.set_now_impl(None)
+            if cls._receiver_thread is not None:
+                try:
+                    cls._receiver_thread.shutdown_and_join()
+                finally:
+                    cls._receiver_thread = None
+        finally:
+            LoggedSystemStats.end()
+            RadioLogger.end()
+            if cls._orig_get_time is not None:
+                RobotController.get_time = cls._orig_get_time  # type: ignore[method-assign]
+                cls._orig_get_time = None
+            if cls._orig_timer_get_timestamp is not None:
+                Timer.get_timestamp = cls._orig_timer_get_timestamp  # type: ignore[method-assign]
+                cls._orig_timer_get_timestamp = None
+            wpiutil.set_now_impl(None)
 
     @classmethod
     def get_timestamp(cls) -> int:
@@ -633,3 +637,6 @@ class Logger:
                 )
                 cls._receiver_queue_alert.set(fault_active)
                 cls._receiver_queue_warning_alert.set(warn_active)
+
+
+atexit.register(Logger.end)

@@ -190,3 +190,31 @@ def test_logged_robot_concurrent_end_competition_no_race():
     stopper.join(timeout=2.0)
     assert Logger.running is False
     Logger.reset()
+
+
+@pytest.mark.parametrize("exc_cls", [KeyboardInterrupt, SystemExit])
+def test_logged_robot_cleans_up_on_interrupt_and_system_exit(exc_cls):
+    Logger.end()
+    Logger.reset()
+    hal.initialize()
+
+    class _InterruptRobot(LoggedRobot):
+        def __init__(self, receiver: LogDataReceiver):
+            super().__init__(0.005)
+            self.set_use_timing(False)
+            Logger.add_data_receiver(receiver)
+            Logger.start()
+
+        def robot_periodic(self) -> None:
+            raise exc_cls()
+
+    receiver = _RecordingReceiver()
+    robot = _InterruptRobot(receiver)
+    with pytest.raises(exc_cls):
+        robot.start_competition()
+
+    assert robot._watchdog is None  # pylint: disable=protected-access
+    assert robot._notifier == 0  # pylint: disable=protected-access
+    assert Logger.running is False
+    assert receiver.ended is True
+    Logger.reset()

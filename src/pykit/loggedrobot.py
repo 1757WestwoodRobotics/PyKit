@@ -141,7 +141,10 @@ class _LoggedLoopMixin:
             Logger.periodic_after_user(0, 0, traceback.format_exc())
             raise
         finally:
-            Logger.end()
+            try:
+                self.end_competition()
+            finally:
+                Logger.end()
 
 
 class LoggedRobot(_LoggedLoopMixin, IterativeRobotBase):
