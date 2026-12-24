@@ -458,6 +458,19 @@ class LoggedTunableBackend:
                 tuned_paths.append(norm_path)
 
         if tuned_paths:
+            if table.get_metadata(self.TUNED_PATHS_KEY) is None:
+                table.set_metadata(
+                    self.TUNED_PATHS_KEY,
+                    "detail",
+                    "Paths of WPILib Tunables that were modified remotely "
+                    "during this loop cycle (used for deterministic replay).",
+                )
+                table.set_metadata(
+                    self.TUNE_SEQ_KEY,
+                    "detail",
+                    "Monotonically increasing sequence number incremented "
+                    "whenever one or more tunables are modified remotely.",
+                )
             self._tune_seq += 1
             table.put(self.TUNED_PATHS_KEY, tuned_paths)
             table.put(self.TUNE_SEQ_KEY, self._tune_seq)

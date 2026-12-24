@@ -58,8 +58,144 @@ class LoggedDriverStation:
     """Logs and replays 2027 Driver Station, OpMode, and SDL joystick state."""
 
     @classmethod
+    def _init_metadata(cls, table: LogTable) -> None:
+        table.set_metadata(
+            "AllianceStation",
+            "detail",
+            "Assigned alliance station ID (0 = Unknown, 1-3 = Red 1-3, 4-6 = Blue 1-3).",
+        )
+        table.set_metadata(
+            "EventName",
+            "detail",
+            "Name of the current FMS competition event (empty when not connected to FMS).",
+        )
+        table.set_metadata(
+            "GameData",
+            "detail",
+            "Game-specific message sent by the FMS or Driver Station for the current match.",
+        )
+        table.set_metadata(
+            "MatchNumber",
+            "detail",
+            "Current match number reported by the FMS or Driver Station.",
+        )
+        table.set_metadata(
+            "ReplayNumber",
+            "detail",
+            "Match replay counter reported by the FMS (0 for the initial play of a match).",
+        )
+        table.set_metadata(
+            "MatchType",
+            "detail",
+            "Current match type (0 = None, 1 = Practice, 2 = Qualification, 3 = Elimination).",
+        )
+        table.set_metadata(
+            "MatchTime",
+            "detail",
+            "Approximate time remaining in the current match period (-1 when not in a match or disconnected).",
+        )
+        table.set_metadata(
+            "Enabled",
+            "detail",
+            "Whether the robot is currently enabled by the Driver Station.",
+        )
+        table.set_metadata(
+            "RobotMode",
+            "detail",
+            "Current operating mode of the robot (Disabled, Autonomous, Teleop, Test, etc.).",
+        )
+        table.set_metadata(
+            "OpModeId",
+            "detail",
+            "Hashed numeric identifier of the selected OpMode (derived from its robot mode and name; used for replay).",
+        )
+        table.set_metadata(
+            "OpMode",
+            "detail",
+            "Name of the currently selected OpMode (diagnostics only; OpModeId is used for replay).",
+        )
+        table.set_metadata(
+            "EmergencyStop",
+            "detail",
+            "Whether the robot is currently emergency-stopped (E-stopped).",
+        )
+        table.set_metadata(
+            "FMSAttached",
+            "detail",
+            "Whether the Driver Station is connected to a Field Management System (FMS).",
+        )
+        table.set_metadata(
+            "DSAttached",
+            "detail",
+            "Whether the robot is connected to a Driver Station.",
+        )
+
+        for port in range(DriverStationBackend.JOYSTICK_PORTS):
+            joy = table.get_subtable(f"Joystick{port}")
+            joy.set_metadata(
+                "Connected",
+                "detail",
+                "Whether a joystick or gamepad is currently connected to this port.",
+            )
+            joy.set_metadata(
+                "Name", "detail", "USB device name reported for this joystick port."
+            )
+            joy.set_metadata(
+                "Type",
+                "detail",
+                "WPILib HID/gamepad type identifier for this joystick.",
+            )
+            joy.set_metadata(
+                "IsGamepad",
+                "detail",
+                "Whether the Driver Station recognizes this controller as a standard gamepad.",
+            )
+            joy.set_metadata(
+                "SupportedOutputs",
+                "detail",
+                "Bitmask of feedback outputs (rumble, LEDs, etc.) supported by this controller.",
+            )
+            joy.set_metadata(
+                "ButtonsAvailable",
+                "detail",
+                "Bitmask indicating which button indices are present on this controller.",
+            )
+            joy.set_metadata(
+                "ButtonValues",
+                "detail",
+                "Bitmask of currently pressed button states on this controller.",
+            )
+            joy.set_metadata(
+                "POVsAvailable",
+                "detail",
+                "Bitmask indicating which POV (D-pad) indices are present on this controller.",
+            )
+            joy.set_metadata(
+                "POVValues",
+                "detail",
+                "Current direction value for each POV (D-pad) on this controller.",
+            )
+            joy.set_metadata(
+                "AxesAvailable",
+                "detail",
+                "Bitmask indicating which analog axis indices are present on this controller.",
+            )
+            joy.set_metadata(
+                "AxisValues",
+                "detail",
+                "Normalized values (-1.0 to 1.0) for each analog axis on this controller.",
+            )
+            joy.set_metadata(
+                "TouchpadCount",
+                "detail",
+                "Number of touchpads present on this controller.",
+            )
+
+    @classmethod
     def save_to_table(cls, table: LogTable) -> None:
         """Saves the current Driver Station state into `table`."""
+        if table.get_metadata("AllianceStation") is None:
+            cls._init_metadata(table)
         try:
             alliance = MatchState.get_alliance()
             location = MatchState.get_location()
@@ -140,18 +276,42 @@ class LoggedDriverStation:
             table.put(pref + "TouchpadCount", tp_count)
             for t in range(tp_count):
                 finger_count = int(_TOUCHPADS_BUF.touchpads[t])
-                table.put(f"{pref}Touchpad/{t}/FingerCount", finger_count)
+                finger_count_key = f"{pref}Touchpad/{t}/FingerCount"
+                if table.get_metadata(finger_count_key) is None:
+                    table.set_metadata(
+                        finger_count_key,
+                        "detail",
+                        "Number of simultaneous touch points supported on this touchpad.",
+                    )
+                table.put(finger_count_key, finger_count)
                 for f in range(finger_count):
                     finger = DriverStationBackend.get_stick_touchpad_finger(port, t, f)
-                    table.put(f"{pref}Touchpad/{t}/Finger/{f}/Down", finger.down)
+                    finger_prefix = f"{pref}Touchpad/{t}/Finger/{f}/"
+                    if table.get_metadata(finger_prefix + "Down") is None:
+                        table.set_metadata(
+                            finger_prefix + "Down",
+                            "detail",
+                            f"Whether finger {f} is currently touching this touchpad.",
+                        )
+                        table.set_metadata(
+                            finger_prefix + "X",
+                            "detail",
+                            f"Horizontal position of finger {f} on this touchpad.",
+                        )
+                        table.set_metadata(
+                            finger_prefix + "Y",
+                            "detail",
+                            f"Vertical position of finger {f} on this touchpad.",
+                        )
+                    table.put(finger_prefix + "Down", finger.down)
                     table.put_value(
-                        f"{pref}Touchpad/{t}/Finger/{f}/X",
+                        finger_prefix + "X",
                         LogValue.with_type(
                             LogValue.LoggableType.FLOAT, float(finger.x)
                         ),
                     )
                     table.put_value(
-                        f"{pref}Touchpad/{t}/Finger/{f}/Y",
+                        finger_prefix + "Y",
                         LogValue.with_type(
                             LogValue.LoggableType.FLOAT, float(finger.y)
                         ),

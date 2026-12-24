@@ -66,6 +66,53 @@ class LoggedPowerDistribution:
         if self.distribution is None:
             return
 
+        if table.get_metadata("Temperature") is None:
+            table.set_metadata(
+                "Temperature",
+                "detail",
+                "Internal temperature of the power distribution board.",
+            )
+            table.set_metadata(
+                "Voltage",
+                "detail",
+                "Input bus voltage measured by the power distribution board.",
+            )
+            table.set_metadata(
+                "ChannelCurrent",
+                "detail",
+                "Output current drawn on each power distribution channel.",
+            )
+            table.set_metadata(
+                "TotalCurrent",
+                "detail",
+                "Total combined output current across all channels.",
+            )
+            table.set_metadata(
+                "TotalPower",
+                "detail",
+                "Total instantaneous power delivered by the power distribution board.",
+            )
+            table.set_metadata(
+                "TotalEnergy",
+                "detail",
+                "Cumulative energy delivered by the power distribution board since reset.",
+            )
+            table.set_metadata(
+                "ChannelCount",
+                "detail",
+                "Number of output channels on the configured power distribution board.",
+            )
+            table.set_metadata(
+                "Faults",
+                "detail",
+                "Bitmask of currently active faults on the power distribution board.",
+            )
+            table.set_metadata(
+                "StickyFaults",
+                "detail",
+                "Bitmask of latched (sticky) faults on the power distribution board since last cleared.",
+            )
+
         try:
             dist = self.distribution
             num_channels = dist.get_num_channels()

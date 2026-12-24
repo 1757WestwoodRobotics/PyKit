@@ -15,7 +15,11 @@ from pykit.logvalue import LogValue, typed_values_equal
 _SENTINEL = object()
 _SEND_ALL_OPTIONS = PubSubOptions(send_all=True)
 _IMMUTABLE_PROPS = {"mutable": False}
-_TIMESTAMP_PROPS = {"unit": "nanoseconds", "mutable": False}
+_TIMESTAMP_PROPS = {
+    "unit": "nanoseconds",
+    "mutable": False,
+    "detail": "Monotonic timestamp at the start of each robot loop cycle (synchronized across robot code and replay).",
+}
 
 
 class NT4Publisher(LogDataReceiver):

@@ -102,6 +102,19 @@ class RadioLogger:
         if cls._notifier is None and RobotBase.is_real():
             cls.start()
 
+        if table.get_metadata("Connected") is None:
+            table.set_metadata(
+                "Connected",
+                "detail",
+                "Whether the VH-109 robot radio responded to the most recent HTTP status poll (~every 5 seconds).",
+            )
+            table.set_metadata(
+                "Status",
+                "detail",
+                "Raw JSON status payload returned by the VH-109 robot radio "
+                "(connection state, link quality, bandwidth, etc.).",
+            )
+
         with cls._lock:
             table.put("Connected", cls._is_connected)
             table.put("Status", cls._status_json, type_str="json")

@@ -59,6 +59,21 @@ class AlertLogger:
                 keys = _GroupKeys(table_name)
                 cls._group_keys_cache[table_name] = keys
                 output_table.put(keys.type_key, "Alerts")
+                output_table.set_metadata(
+                    keys.errors_key,
+                    "detail",
+                    "Active high level alerts in this alert group.",
+                )
+                output_table.set_metadata(
+                    keys.warnings_key,
+                    "detail",
+                    "Active medium level alerts in this alert group.",
+                )
+                output_table.set_metadata(
+                    keys.infos_key,
+                    "detail",
+                    "Active low level alerts in this alert group.",
+                )
 
             snapshot = (tuple(errors), tuple(warnings), tuple(infos))
             if cls._last_payload.get(table_name) != snapshot:

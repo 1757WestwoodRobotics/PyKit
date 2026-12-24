@@ -1,6 +1,6 @@
 import json
 import lzma
-from typing import Iterator, Optional, TypeVar
+from typing import Any, Iterator, Optional, TypeVar
 
 from wpilog import DataLogReader, DataLogRecord
 
@@ -19,18 +19,36 @@ def _safe_next(val: Iterator[T]) -> Optional[T]:
         return None
 
 
-def _parse_unit(metadata: str) -> Optional[str]:
+def _parse_metadata(metadata: str) -> dict[str, Any]:
     if not metadata:
-        return None
+        return {}
     try:
         parsed = json.loads(metadata)
     except json.JSONDecodeError:
-        return None
-    if isinstance(parsed, dict):
-        unit = parsed.get("unit")
-        if isinstance(unit, str):
-            return unit
-    return None
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _parse_unit(metadata: str) -> Optional[str]:
+    unit = _parse_metadata(metadata).get("unit")
+    return unit if isinstance(unit, str) else None
+
+
+def _apply_metadata(
+    table: LogTable,
+    entry_name: Optional[str],
+    parsed_metadata: dict[str, Any],
+    timestamp_key: str,
+) -> None:
+    if entry_name is None or entry_name == timestamp_key:
+        return
+    table_key = entry_name[1:] if entry_name.startswith("/") else entry_name
+    if table_key.startswith("ReplayOutputs"):
+        return
+    for prop, value in parsed_metadata.items():
+        if prop == "source":
+            continue
+        table.set_metadata(table_key, prop, value)
 
 
 _DECOMPRESS_CHUNK_BYTES = 65_536
@@ -133,21 +151,36 @@ class WPILOGReader(LogReplaySource):
                     ) or type_str == "json":
                         self.entry_custom_types[entry_id] = type_str
 
-                    unit = _parse_unit(start_data.metadata)
+                    parsed_metadata = _parse_metadata(start_data.metadata)
+                    unit_obj = parsed_metadata.get("unit")
+                    unit = unit_obj if isinstance(unit_obj, str) else None
                     if unit is not None:
                         self.entry_units[entry_id] = unit
 
-                    if start_data.name == self.timestamp_key and unit != "nanoseconds":
-                        raise RuntimeError(
-                            "[WPILOGReader] Replay log uses an incompatible timestamp unit; expected nanoseconds."
+                    if start_data.name == self.timestamp_key:
+                        if unit != "nanoseconds":
+                            raise RuntimeError(
+                                "[WPILOGReader] Replay log uses an incompatible timestamp unit; expected nanoseconds."
+                            )
+                    else:
+                        _apply_metadata(
+                            table, start_data.name, parsed_metadata, self.timestamp_key
                         )
                 elif record.is_set_metadata():
                     meta_data = record.get_set_metadata_data()
-                    unit = _parse_unit(meta_data.metadata)
+                    parsed_metadata = _parse_metadata(meta_data.metadata)
+                    unit_obj = parsed_metadata.get("unit")
+                    unit = unit_obj if isinstance(unit_obj, str) else None
                     if unit is not None:
                         self.entry_units[meta_data.entry] = unit
                     else:
                         self.entry_units.pop(meta_data.entry, None)
+                    _apply_metadata(
+                        table,
+                        self.entry_ids.get(meta_data.entry),
+                        parsed_metadata,
+                        self.timestamp_key,
+                    )
             else:
                 rec_entry = record.get_entry()
                 entry = self.entry_ids.get(rec_entry)

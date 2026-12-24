@@ -184,6 +184,12 @@ class Logger:
         return cls.replay_source is not None
 
     @classmethod
+    def set_output_metadata(cls, key: str, prop: str, value: Any) -> None:
+        """Sets a metadata property on an output field."""
+        if cls.running:
+            cls.output_table.set_metadata(key, prop, value)
+
+    @classmethod
     def record_output(
         cls,
         key: str,
@@ -315,8 +321,82 @@ class Logger:
         for key, value in cls.metadata.items():
             metadata_table.put(key, value)
 
+        cls.output_table.set_metadata(
+            "Logger/EntryUpdateMS",
+            "detail",
+            "Time spent updating the active log table timestamp or reading the next replay cycle, in milliseconds.",
+        )
+        cls.output_table.set_metadata(
+            "Logger/DriverStationMS",
+            "detail",
+            "Time spent saving Driver Station inputs (or applying them during replay), in milliseconds.",
+        )
+        cls.output_table.set_metadata(
+            "Logger/TunableInputsMS",
+            "detail",
+            "Time spent syncing WPILib Tunables inputs with NetworkTables or replay, in milliseconds.",
+        )
+        cls.output_table.set_metadata(
+            "Logger/SystemStatsMS",
+            "detail",
+            "Time spent writing SystemStats and PowerDistribution data to the log table, in milliseconds.",
+        )
+        cls.output_table.set_metadata(
+            "Logger/AutoLogOutputMS",
+            "detail",
+            "Time spent evaluating @autolog_output fields and methods, in milliseconds.",
+        )
+        cls.output_table.set_metadata(
+            "Logger/AlertLoggerMS",
+            "detail",
+            "Time spent reading active Driver Station alerts into the log table, in milliseconds.",
+        )
+        cls.output_table.set_metadata(
+            "Logger/RadioLogMS",
+            "detail",
+            "Time spent recording the latest VH-109 radio status into the log table, in milliseconds.",
+        )
+        cls.output_table.set_metadata(
+            "Logger/ConsoleMS",
+            "detail",
+            "Time spent capturing sys.stdout and sys.stderr console output, in milliseconds.",
+        )
+        cls.output_table.set_metadata(
+            "Logger/DataReceivers/QueuedCycles",
+            "detail",
+            f"Number of loop cycles currently queued for background log receivers "
+            f"(max {RECEIVER_QUEUE_CAPACITY}; sustained growth indicates slow IO).",
+        )
+        cls.output_table.set_metadata(
+            f"{cls.robot_base_prefix}/FullCycleMS",
+            "detail",
+            "Total execution time of the loop cycle (UserCodeMS + LogPeriodicMS), in milliseconds.",
+        )
+        cls.output_table.set_metadata(
+            f"{cls.robot_base_prefix}/UserCodeMS",
+            "detail",
+            "Execution time of user periodic code during the loop cycle, in milliseconds.",
+        )
+        cls.output_table.set_metadata(
+            f"{cls.robot_base_prefix}/LogPeriodicMS",
+            "detail",
+            "Total execution time of PyKit's periodic work before and after user code, "
+            "in milliseconds.",
+        )
+        cls.output_table.set_metadata(
+            f"{cls.robot_base_prefix}/GCCounts",
+            "detail",
+            "Number of Python garbage collection cycles that occurred during the loop cycle.",
+        )
+
         if cls.check_console:
             cls.output_table.set_metadata("Console", "clearEmpty", True)
+            cls.output_table.set_metadata(
+                "Console",
+                "detail",
+                "Standard output (sys.stdout), standard error (sys.stderr), "
+                "and captured console output from the robot program.",
+            )
             if not cls._console_wrapped:
                 try:
                     cls._orig_stdout = sys.stdout

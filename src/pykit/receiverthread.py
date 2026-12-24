@@ -10,6 +10,8 @@ RECEIVER_QUEUE_CAPACITY = 2000
 
 
 class _OutputRecorder(Protocol):
+    def set_output_metadata(self, key: str, prop: str, value: Any) -> None: ...
+
     def record_output(
         self,
         key: str,
@@ -40,6 +42,7 @@ class ReceiverThread:
 
         self._trace_lock = threading.Lock()
         self._trace_times: dict[str, float] = {}
+        self._logged_receiver_metadata: set[str] = set()
         self._is_started = False
         self._started_event = threading.Event()
         self._stop_event = threading.Event()
@@ -85,7 +88,15 @@ class ReceiverThread:
         with self._trace_lock:
             items = list(self._trace_times.items())
         for name, ms in items:
-            logger_cls.record_output(f"Logger/DataReceivers/{name}MS", ms)
+            key = f"Logger/DataReceivers/{name}MS"
+            if name not in self._logged_receiver_metadata:
+                self._logged_receiver_metadata.add(name)
+                logger_cls.set_output_metadata(
+                    key,
+                    "detail",
+                    f"Time spent processing the latest cycle in the {name} log data receiver, in milliseconds.",
+                )
+            logger_cls.record_output(key, ms)
 
     def _process_table(self, table: LogTable) -> None:
         local_times: dict[str, float] = {}

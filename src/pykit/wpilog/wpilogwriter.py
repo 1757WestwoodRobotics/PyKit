@@ -81,7 +81,7 @@ class WPILOGWriter(LogDataReceiver):
             and filename is None
         ):
             norm_path = USBDriveUtil.normalize_usb_path(path)
-            self.folder = os.path.abspath(os.path.dirname(norm_path) or ".")
+            raw_folder = os.path.dirname(norm_path) or "."
             self.filename = os.path.basename(norm_path)
             if self.filename.endswith(".wpilogxz"):
                 self._xz_preset = 0
@@ -97,19 +97,26 @@ class WPILOGWriter(LogDataReceiver):
                 else USBDriveUtil.normalize_usb_path(path)
             )
             if filename is not None:
-                self.folder = os.path.abspath(
-                    os.path.join(base_dir, os.path.dirname(filename))
-                )
+                subdir = os.path.dirname(filename)
+                if subdir and USBDriveUtil.get_usb_drive_prefix(base_dir) is not None:
+                    raw_folder = f"{base_dir.rstrip('/')}/{subdir.replace(os.sep, '/').strip('/')}"
+                else:
+                    raw_folder = os.path.join(base_dir, subdir) if subdir else base_dir
                 self.filename = os.path.basename(filename)
                 if self.filename.endswith(".wpilogxz"):
                     self._xz_preset = 0
                 self.auto_rename = False
             else:
-                self.folder = os.path.abspath(base_dir)
+                raw_folder = base_dir
                 self.filename = f"pykit_{self.random_identifier}.wpilog"
                 self.auto_rename = True
 
-        self._usb_prefix = USBDriveUtil.get_usb_drive_prefix(self.folder)
+        self._usb_prefix = USBDriveUtil.get_usb_drive_prefix(raw_folder)
+        self.folder = (
+            raw_folder.rstrip("/") or "/"
+            if self._usb_prefix is not None
+            else os.path.abspath(raw_folder)
+        )
         self.is_open = False
         self._waiting_for_mount = False
         self._mount_wait_start_ns = 0
@@ -209,7 +216,15 @@ class WPILOGWriter(LogDataReceiver):
         self.timestamp_id = self.log.start(
             self.timestamp_key,
             LogValue.LoggableType.INTEGER.get_wpilog_type(),
-            _build_metadata_json(None, "nanoseconds"),
+            _build_metadata_json(
+                {
+                    "detail": (
+                        "Monotonic timestamp at the start of each robot loop cycle "
+                        "(synchronized across robot code and replay)."
+                    )
+                },
+                "nanoseconds",
+            ),
             0,
         )
         self._append_dispatch = (
@@ -343,7 +358,10 @@ class WPILOGWriter(LogDataReceiver):
                 suffix += 1
             if candidate != self.filename:
                 try:
-                    os.rename(old_path, new_path)
+                    if isinstance(self.log, WPILOGEncoder):
+                        self.log.rename(new_path)
+                    else:
+                        os.rename(old_path, new_path)
                     self.filename = candidate
                 except OSError:
                     pass

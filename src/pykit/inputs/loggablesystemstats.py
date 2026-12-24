@@ -46,8 +46,68 @@ class LoggedSystemStats:
         cls._nt_clients_dirty = True
 
     @classmethod
+    def _init_metadata(cls, table: LogTable) -> None:
+        table.set_metadata(
+            "BatteryVoltage", "detail", "Main input voltage measured by Systemcore."
+        )
+        table.set_metadata(
+            "SystemActive",
+            "detail",
+            "Whether Systemcore's hardware outputs are enabled "
+            "(robot enabled, not e-stopped, not browned out, watchdog active).",
+        )
+        table.set_metadata(
+            "3v3Current",
+            "detail",
+            "Current drawn from Systemcore's regulated 3.3 V user rail.",
+        )
+        table.set_metadata(
+            "CPU/Temperature", "detail", "Systemcore processor temperature."
+        )
+        table.set_metadata(
+            "TeamNumber", "detail", "Configured FIRST team number on Systemcore."
+        )
+        table.set_metadata(
+            "SerialNumber",
+            "detail",
+            "Hardware serial number of Systemcore (empty in simulation).",
+        )
+        table.set_metadata(
+            "RuntimeType",
+            "detail",
+            'HAL runtime environment ("Systemcore" or "Simulation").',
+        )
+        table.set_metadata(
+            "CommsDisableCount",
+            "detail",
+            "Cumulative number of times outputs were disabled due to Driver Station communication loss.",
+        )
+        table.set_metadata(
+            "EpochTimeValid",
+            "detail",
+            "Whether EpochTime is synchronized to a valid date/time (used by WPILOGWriter for log filenames).",
+        )
+        table.set_metadata(
+            "Faults/Brownout",
+            "detail",
+            "Whether input voltage is currently below Systemcore's brownout threshold.",
+        )
+        table.set_metadata(
+            "Versions/WPILib",
+            "detail",
+            "WPILib version compiled into the robot program.",
+        )
+        table.set_metadata(
+            "Versions/PyKit",
+            "detail",
+            "PyKit version compiled into the robot program.",
+        )
+
+    @classmethod
     def save_to_table(cls, table: LogTable) -> None:
         """Saves SystemCore and NetworkTables diagnostic metrics into `table`."""
+        if table.get_metadata("BatteryVoltage") is None:
+            cls._init_metadata(table)
         table.put(
             "BatteryVoltage", float(RobotController.get_battery_voltage()), unit="volts"
         )
@@ -88,6 +148,27 @@ class LoggedSystemStats:
                 nt_remote_ids.add(conn.remote_id)
 
                 client_table = nt_clients_table.get_subtable(conn.remote_id)
+                if client_table.get_metadata("Connected") is None:
+                    client_table.set_metadata(
+                        "Connected",
+                        "detail",
+                        "Whether this NetworkTables client is currently connected.",
+                    )
+                    client_table.set_metadata(
+                        "IPAddress",
+                        "detail",
+                        "IP address of this NetworkTables client.",
+                    )
+                    client_table.set_metadata(
+                        "RemotePort",
+                        "detail",
+                        "TCP port number of this NetworkTables client.",
+                    )
+                    client_table.set_metadata(
+                        "ProtocolVersion",
+                        "detail",
+                        "NetworkTables protocol version used by this client.",
+                    )
                 client_table.put("Connected", True)
                 client_table.put("IPAddress", conn.remote_ip)
                 client_table.put("RemotePort", conn.remote_port)
