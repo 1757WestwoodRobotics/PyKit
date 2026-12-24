@@ -27,3 +27,9 @@ jobs:
 
       - name: Build package
         run: uv build
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pykit-package
+          path: dist

@@ -1,4 +1,4 @@
-name: Formatting Check
+name: Build Check
 
 on:
   push:
@@ -8,10 +8,22 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13", "3.14"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: ubuntu-latest
+            python-version: "3.14"
+          - os: macos-latest
+            python-version: "3.14"
+          - os: windows-latest
+            python-version: "3.14"
+    name : ${{ matrix.os }} - Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Install uv
@@ -27,6 +39,8 @@ jobs:
       - name: Analyze repo w/ Pylint
         run: uv run --with pylint pylint src/pykit tests
       - name: Type check repo w/ Mypy
+        env:
+          MYPYPATH: src
         run: |
-          MYPYPATH=src uv run --with mypy mypy -p pykit
-          MYPYPATH=src uv run --with mypy mypy tests
+          uv run --with mypy mypy -p pykit
+          uv run --with mypy mypy tests
