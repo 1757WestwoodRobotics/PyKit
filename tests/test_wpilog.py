@@ -358,3 +358,38 @@ def test_wpilogxz_truncated_stream_recovery():
         assert reader.update_table(out) is True
         assert out.get_timestamp() == 1_000_000_000
         assert out.get_integer("Counter", 0) == 10
+
+
+def test_wpilog_reader_replays_non_microsecond_nanosecond_timestamps():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        log_path = str(Path(tmpdir) / "ns_unaligned.wpilog")
+        writer = WPILOGWriter(log_path).with_advantage_scope_open_behavior(
+            AdvantageScopeOpenBehavior.NEVER
+        )
+        writer.start()
+
+        timestamps = [1_000_000_123, 1_020_000_456, 1_040_000_789]
+        for idx, ts in enumerate(timestamps):
+            table = LogTable(ts, "/")
+            table.put("RealOutputs/Val", float(idx + 1))
+            table.put("TunableInputs/Gain", float(idx + 10))
+            writer.put_table(table)
+        writer.close()
+
+        reader = WPILOGReader(log_path)
+        reader.start()
+        out = LogTable(0, "/")
+        replayed = []
+        while reader.update_table(out):
+            replayed.append(
+                (
+                    out.get_timestamp(),
+                    out.get_double("RealOutputs/Val", -1.0),
+                    out.get_double("TunableInputs/Gain", -1.0),
+                )
+            )
+        assert replayed == [
+            (1_000_000_123, 1.0, 10.0),
+            (1_020_000_456, 2.0, 11.0),
+            (1_040_000_789, 3.0, 12.0),
+        ]

@@ -195,10 +195,7 @@ class WPILOGReader(LogReplaySource):
                         frame_active = True
                     else:
                         return True
-                elif (
-                    self.timestamp is not None
-                    and record.get_timestamp() == self.timestamp
-                ):
+                elif self.timestamp is not None:
                     entry = entry[1:]
                     if entry.startswith("ReplayOutputs"):
                         continue
