@@ -526,6 +526,21 @@ def autolog(
                         if _spec_matches_log_value(spec, log_value):
                             matched_spec = spec
                             break
+                    if matched_spec is None:
+                        if log_value.log_type == LogValue.LoggableType.INTEGER:
+                            matched_spec = next(
+                                (s for s in specs if s.field_type is float), None
+                            )
+                        elif log_value.log_type == LogValue.LoggableType.INTEGER_ARRAY:
+                            matched_spec = next(
+                                (
+                                    s
+                                    for s in specs
+                                    if s.origin in (list, tuple)
+                                    and s.elem_type is float
+                                ),
+                                None,
+                            )
 
                 if matched_spec is not None:
                     new_value = _read_spec_from_table(

@@ -369,3 +369,22 @@ def test_autolog_optional_empty_2d_and_bytes_lists_replay():
     dst.from_log(empty_table, "/Inputs")  # pylint: disable=no-member
     assert dst.matrix is None
     assert dst.packets is None
+
+
+def test_autolog_int_logged_into_float_and_list_float_fields():
+    @autolog
+    @dataclass
+    class FloatInputs:
+        speed: float = 9.5
+        gains: list[float] = field(default_factory=lambda: [1.5])
+        opt_speed: float | str = "unset"
+
+    table = LogTable(1_000_000, "/")
+    src = FloatInputs(speed=0, gains=[0, 2], opt_speed=3)
+    src.to_log(table, "/Inputs")  # pylint: disable=no-member
+
+    dst = FloatInputs()
+    dst.from_log(table, "/Inputs")  # pylint: disable=no-member
+    assert dst.speed == 0.0 and isinstance(dst.speed, float)
+    assert dst.gains == [0.0, 2.0]
+    assert dst.opt_speed == 3.0 and isinstance(dst.opt_speed, float)

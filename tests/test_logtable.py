@@ -367,3 +367,27 @@ def test_logtable_persistent_reuse_and_type_safety(capsys):
     table.put("IntFlag", False)
     assert "Failed to insert False for /IntFlag" in capsys.readouterr().out
     assert table.data["/IntFlag"].log_type == LogValue.LoggableType.INTEGER
+
+
+def test_logtable_int_to_float_widening_empty_typed_list_and_corrupt_struct():
+    table = LogTable(1_000_000, "/")
+    table.put("ScalarInt", 7)
+    table.put("IntList", [1, 2])
+    assert table.get_double("ScalarInt", 0.0) == 7.0
+    assert table.get_double_array("IntList", []) == [1.0, 2.0]
+    assert table.get_typed_list("IntList", float, []) == [1.0, 2.0]
+
+    # Explicit typed empty list via put_value is preserved on first frame
+    table.put_value(
+        "EmptyFloats", LogValue.with_type(LogValue.LoggableType.DOUBLE_ARRAY, [])
+    )
+    assert "/EmptyFloats" in table.data
+    assert table.get_double_array("EmptyFloats", [9.0]) == []
+
+    # Corrupt struct payload falls back to default instead of crashing
+    table.put_value(
+        "BadPose",
+        LogValue.with_type(LogValue.LoggableType.RAW, b"\x01\x02", "struct:Pose2d"),
+    )
+    fallback = Pose2d(3.0, 4.0, Rotation2d())
+    assert table.get_struct("BadPose", Pose2d, fallback) == fallback

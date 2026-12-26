@@ -521,6 +521,8 @@ class LogTable:
         if not value:
             if f"{self.prefix}{key}/length" in self.data:
                 self.put(f"{key}/length", 0)
+            if f"{self.prefix}{key}" not in self.data:
+                return
             self.put_value(
                 key,
                 LogValue.with_type(
@@ -538,7 +540,8 @@ class LogTable:
             return
 
         first_kind, first_extra = _get_class_dispatch(first_type)
-        if first_kind == _DISPATCH_STRUCT:
+        # pylint: disable-next=unidiomatic-typecheck
+        if first_kind == _DISPATCH_STRUCT and all(type(x) is first_type for x in value):
             _, struct_arr_type_str, schema_key = first_extra
             if schema_key not in self.data:
                 self.add_struct_schema(first, set())
@@ -637,9 +640,7 @@ class LogTable:
         val = log_value.value
         current_val = self.data.get(full_key)
 
-        if isinstance(val, list) and not val:
-            if current_val is None:
-                return
+        if isinstance(val, list) and not val and current_val is not None:
             log_value.log_type = current_val.log_type
             log_value.custom_type = current_val.custom_type
             if current_val.custom_type.startswith("struct"):
@@ -701,10 +702,11 @@ class LogTable:
 
     def get_double(self, key: str, default_value: float) -> float:
         """Gets a double `float` value from the table."""
-        if (
-            log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.DOUBLE:
-            return cast(float, log_value.value)
+        if (log_value := self.data.get(self.prefix + key)) is not None:
+            if log_value.log_type == LogValue.LoggableType.DOUBLE:
+                return cast(float, log_value.value)
+            if log_value.log_type == LogValue.LoggableType.INTEGER:
+                return float(cast(int, log_value.value))
         return default_value
 
     def get_string(self, key: str, default_value: str) -> str:
@@ -741,10 +743,11 @@ class LogTable:
 
     def get_double_array(self, key: str, default_value: list[float]) -> list[float]:
         """Gets a double `list[float]` value from the table."""
-        if (
-            log_value := self.data.get(self.prefix + key)
-        ) is not None and log_value.log_type == LogValue.LoggableType.DOUBLE_ARRAY:
-            return list(cast(list[float], log_value.value))
+        if (log_value := self.data.get(self.prefix + key)) is not None:
+            if log_value.log_type == LogValue.LoggableType.DOUBLE_ARRAY:
+                return list(cast(list[float], log_value.value))
+            if log_value.log_type == LogValue.LoggableType.INTEGER_ARRAY:
+                return [float(x) for x in cast(list[int], log_value.value)]
         return default_value
 
     def get_string_array(self, key: str, default_value: list[str]) -> list[str]:
@@ -788,7 +791,10 @@ class LogTable:
             and log_value.custom_type == expected_type
             and log_value.value
         ):
-            return cast(_T, serializer.deserialize(log_value.value))
+            try:
+                return cast(_T, serializer.deserialize(log_value.value))
+            except (ValueError, RuntimeError):
+                return default_value
         return default_value
 
     def get_struct(self, key: str, struct_type: type[_T], default_value: _T) -> _T:
@@ -801,7 +807,10 @@ class LogTable:
             and log_value.custom_type == expected_type
             and log_value.value
         ):
-            return cast(_T, wpistruct.unpack(struct_type, log_value.value))
+            try:
+                return cast(_T, wpistruct.unpack(struct_type, log_value.value))
+            except (ValueError, RuntimeError):
+                return default_value
         return default_value
 
     def get_struct_array(
@@ -817,7 +826,12 @@ class LogTable:
         ):
             if not log_value.value:
                 return []
-            return cast(list[_T], wpistruct.unpack_array(struct_type, log_value.value))
+            try:
+                return cast(
+                    list[_T], wpistruct.unpack_array(struct_type, log_value.value)
+                )
+            except (ValueError, RuntimeError):
+                return default_value
         return default_value
 
     def _parse_color_list(self, key: str, as_8bit: bool) -> list[Any]:
