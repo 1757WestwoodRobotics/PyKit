@@ -19,29 +19,7 @@ class Robot(LoggedRobot):
 
         match constants.kRobotMode:
             case constants.RobotModes.REAL:
-                deploy_config = wpilib.deployinfo.get_deploy_data()
-                if deploy_config is not None:
-                    Logger.record_metadata(
-                        "Deploy Host", deploy_config.get("deploy-host", "")
-                    )
-                    Logger.record_metadata(
-                        "Deploy User", deploy_config.get("deploy-user", "")
-                    )
-                    Logger.record_metadata(
-                        "Deploy Date", deploy_config.get("deploy-date", "")
-                    )
-                    Logger.record_metadata(
-                        "Code Path", deploy_config.get("code-path", "")
-                    )
-                    Logger.record_metadata(
-                        "Git Hash", deploy_config.get("git-hash", "")
-                    )
-                    Logger.record_metadata(
-                        "Git Branch", deploy_config.get("git-branch", "")
-                    )
-                    Logger.record_metadata(
-                        "Git Description", deploy_config.get("git-desc", "")
-                    )
+                Logger.record_deploy_metadata()
                 Logger.add_data_receiver(NT4Publisher(True))
                 Logger.add_data_receiver(WPILOGWriter())
             case constants.RobotModes.SIMULATION:
