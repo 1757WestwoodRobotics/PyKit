@@ -109,7 +109,21 @@ class WPILOGReader(LogReplaySource):
             self.reader = DataLogReader(self._decompressed_data, self.filename)
         else:
             self._decompressed_data = None
-            self.reader = DataLogReader(self.filename)
+            try:
+                self.reader = DataLogReader(self.filename)
+            except OSError:
+                self.is_valid = False
+                self.records = iter(())
+                self.entry_ids = {}
+                self.entry_types = {}
+                self.entry_custom_types = {}
+                self.entry_units = {}
+                self.timestamp = None
+                print(
+                    "[WPILOGReader] invalid data log!\n"
+                    "WPILOGReader MUST use a WPILOG generated with a WPILOGWriter"
+                )
+                return
         self.is_valid = (
             self.reader.is_valid()
             and self.reader.get_extra_header() == wpilogconstants.extra_header
@@ -196,7 +210,7 @@ class WPILOGReader(LogReplaySource):
                     else:
                         return True
                 elif self.timestamp is not None:
-                    entry = entry[1:]
+                    entry = entry[1:] if entry.startswith("/") else entry
                     if entry.startswith("ReplayOutputs"):
                         continue
                     custom_type = self.entry_custom_types.get(rec_entry, "")

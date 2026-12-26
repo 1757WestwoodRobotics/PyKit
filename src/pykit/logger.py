@@ -301,127 +301,131 @@ class Logger:
                 )
 
         cls.running = True
-        cls.cycle_count = 0
-        cls.entry = LogTable(0)
-        cls._last_gc_collections = sum(s["collections"] for s in gc.get_stats())
-        AlertLogger.reset()
+        try:
+            cls.cycle_count = 0
+            cls.entry = LogTable(0)
+            cls._last_gc_collections = sum(s["collections"] for s in gc.get_stats())
+            AlertLogger.reset()
 
-        if cls.replay_source is not None:
-            cls.replay_source.start()
-            cls.output_table = cls.entry.get_subtable("ReplayOutputs")
-            metadata_table = cls.entry.get_subtable("ReplayMetadata")
-        else:
-            cls.output_table = cls.entry.get_subtable("RealOutputs")
-            metadata_table = cls.entry.get_subtable("RealMetadata")
+            if cls.replay_source is not None:
+                cls.replay_source.start()
+                cls.output_table = cls.entry.get_subtable("ReplayOutputs")
+                metadata_table = cls.entry.get_subtable("ReplayMetadata")
+            else:
+                cls.output_table = cls.entry.get_subtable("RealOutputs")
+                metadata_table = cls.entry.get_subtable("RealMetadata")
 
-        cls.register_tunable_backend()
-        assert cls.tunable_backend is not None
-        cls.tunable_backend.start(cls.has_replay_source())
+            cls.register_tunable_backend()
+            assert cls.tunable_backend is not None
+            cls.tunable_backend.start(cls.has_replay_source())
 
-        for key, value in cls.metadata.items():
-            metadata_table.put(key, value)
+            for key, value in cls.metadata.items():
+                metadata_table.put(key, value)
 
-        cls.output_table.set_metadata(
-            "Logger/EntryUpdateMS",
-            "detail",
-            "Time spent updating the active log table timestamp or reading the next replay cycle, in milliseconds.",
-        )
-        cls.output_table.set_metadata(
-            "Logger/DriverStationMS",
-            "detail",
-            "Time spent saving Driver Station inputs (or applying them during replay), in milliseconds.",
-        )
-        cls.output_table.set_metadata(
-            "Logger/TunableInputsMS",
-            "detail",
-            "Time spent syncing WPILib Tunables inputs with NetworkTables or replay, in milliseconds.",
-        )
-        cls.output_table.set_metadata(
-            "Logger/SystemStatsMS",
-            "detail",
-            "Time spent writing SystemStats and PowerDistribution data to the log table, in milliseconds.",
-        )
-        cls.output_table.set_metadata(
-            "Logger/AutoLogOutputMS",
-            "detail",
-            "Time spent evaluating @autolog_output fields and methods, in milliseconds.",
-        )
-        cls.output_table.set_metadata(
-            "Logger/AlertLoggerMS",
-            "detail",
-            "Time spent reading active Driver Station alerts into the log table, in milliseconds.",
-        )
-        cls.output_table.set_metadata(
-            "Logger/RadioLogMS",
-            "detail",
-            "Time spent recording the latest VH-109 radio status into the log table, in milliseconds.",
-        )
-        cls.output_table.set_metadata(
-            "Logger/ConsoleMS",
-            "detail",
-            "Time spent capturing sys.stdout and sys.stderr console output, in milliseconds.",
-        )
-        cls.output_table.set_metadata(
-            "Logger/DataReceivers/QueuedCycles",
-            "detail",
-            f"Number of loop cycles currently queued for background log receivers "
-            f"(max {RECEIVER_QUEUE_CAPACITY}; sustained growth indicates slow IO).",
-        )
-        cls.output_table.set_metadata(
-            f"{cls.robot_base_prefix}/FullCycleMS",
-            "detail",
-            "Total execution time of the loop cycle (UserCodeMS + LogPeriodicMS), in milliseconds.",
-        )
-        cls.output_table.set_metadata(
-            f"{cls.robot_base_prefix}/UserCodeMS",
-            "detail",
-            "Execution time of user periodic code during the loop cycle, in milliseconds.",
-        )
-        cls.output_table.set_metadata(
-            f"{cls.robot_base_prefix}/LogPeriodicMS",
-            "detail",
-            "Total execution time of PyKit's periodic work before and after user code, "
-            "in milliseconds.",
-        )
-        cls.output_table.set_metadata(
-            f"{cls.robot_base_prefix}/GCCounts",
-            "detail",
-            "Number of Python garbage collection cycles that occurred during the loop cycle.",
-        )
-
-        if cls.check_console:
-            cls.output_table.set_metadata("Console", "clearEmpty", True)
             cls.output_table.set_metadata(
-                "Console",
+                "Logger/EntryUpdateMS",
                 "detail",
-                "Standard output (sys.stdout), standard error (sys.stderr), "
-                "and captured console output from the robot program.",
+                "Time spent updating the active log table timestamp or reading the next replay cycle, in milliseconds.",
             )
-            if not cls._console_wrapped:
-                try:
-                    cls._orig_stdout = sys.stdout
-                    cls._orig_stderr = sys.stderr
-                    cls._console_stdout = _ConsoleRecorder(cls._orig_stdout)
-                    cls._console_stderr = _ConsoleRecorder(cls._orig_stderr)
-                    sys.stdout = cls._console_stdout
-                    sys.stderr = cls._console_stderr
-                    cls._console_wrapped = True
-                except (AttributeError, RuntimeError, TypeError):
-                    pass
+            cls.output_table.set_metadata(
+                "Logger/DriverStationMS",
+                "detail",
+                "Time spent saving Driver Station inputs (or applying them during replay), in milliseconds.",
+            )
+            cls.output_table.set_metadata(
+                "Logger/TunableInputsMS",
+                "detail",
+                "Time spent syncing WPILib Tunables inputs with NetworkTables or replay, in milliseconds.",
+            )
+            cls.output_table.set_metadata(
+                "Logger/SystemStatsMS",
+                "detail",
+                "Time spent writing SystemStats and PowerDistribution data to the log table, in milliseconds.",
+            )
+            cls.output_table.set_metadata(
+                "Logger/AutoLogOutputMS",
+                "detail",
+                "Time spent evaluating @autolog_output fields and methods, in milliseconds.",
+            )
+            cls.output_table.set_metadata(
+                "Logger/AlertLoggerMS",
+                "detail",
+                "Time spent reading active Driver Station alerts into the log table, in milliseconds.",
+            )
+            cls.output_table.set_metadata(
+                "Logger/RadioLogMS",
+                "detail",
+                "Time spent recording the latest VH-109 radio status into the log table, in milliseconds.",
+            )
+            cls.output_table.set_metadata(
+                "Logger/ConsoleMS",
+                "detail",
+                "Time spent capturing sys.stdout and sys.stderr console output, in milliseconds.",
+            )
+            cls.output_table.set_metadata(
+                "Logger/DataReceivers/QueuedCycles",
+                "detail",
+                f"Number of loop cycles currently queued for background log receivers "
+                f"(max {RECEIVER_QUEUE_CAPACITY}; sustained growth indicates slow IO).",
+            )
+            cls.output_table.set_metadata(
+                f"{cls.robot_base_prefix}/FullCycleMS",
+                "detail",
+                "Total execution time of the loop cycle (UserCodeMS + LogPeriodicMS), in milliseconds.",
+            )
+            cls.output_table.set_metadata(
+                f"{cls.robot_base_prefix}/UserCodeMS",
+                "detail",
+                "Execution time of user periodic code during the loop cycle, in milliseconds.",
+            )
+            cls.output_table.set_metadata(
+                f"{cls.robot_base_prefix}/LogPeriodicMS",
+                "detail",
+                "Total execution time of PyKit's periodic work before and after user code, "
+                "in milliseconds.",
+            )
+            cls.output_table.set_metadata(
+                f"{cls.robot_base_prefix}/GCCounts",
+                "detail",
+                "Number of Python garbage collection cycles that occurred during the loop cycle.",
+            )
 
-        cls._receiver_thread = ReceiverThread(cls.data_receivers)
-        cls._receiver_thread.start()
+            if cls.check_console:
+                cls.output_table.set_metadata("Console", "clearEmpty", True)
+                cls.output_table.set_metadata(
+                    "Console",
+                    "detail",
+                    "Standard output (sys.stdout), standard error (sys.stderr), "
+                    "and captured console output from the robot program.",
+                )
+                if not cls._console_wrapped:
+                    try:
+                        cls._orig_stdout = sys.stdout
+                        cls._orig_stderr = sys.stderr
+                        cls._console_stdout = _ConsoleRecorder(cls._orig_stdout)
+                        cls._console_stderr = _ConsoleRecorder(cls._orig_stderr)
+                        sys.stdout = cls._console_stdout
+                        sys.stderr = cls._console_stderr
+                        cls._console_wrapped = True
+                    except (AttributeError, RuntimeError, TypeError):
+                        pass
 
-        # shortcut: RobotController.set_time_source(fn) in wpilib 2027.1.0b1 aborts at Py_Finalize() (gilstate_tss_set),
-        # restore set_time_source once upstream clears its static std::function on shutdown.
-        cls._orig_get_time = RobotController.get_time
-        cls._orig_timer_get_timestamp = Timer.get_timestamp
-        RobotController.get_time = staticmethod(cls.get_timestamp)  # type: ignore[method-assign]
-        Timer.get_timestamp = staticmethod(  # type: ignore[method-assign]
-            lambda: cls.get_timestamp() / 1_000_000_000.0
-        )
-        wpiutil.set_now_impl(cls.get_timestamp)
-        cls.periodic_before_user()
+            cls._receiver_thread = ReceiverThread(cls.data_receivers)
+            cls._receiver_thread.start()
+
+            # shortcut: RobotController.set_time_source(fn) in wpilib 2027.1.0b1 aborts at Py_Finalize()
+            # (gilstate_tss_set); restore it once upstream clears its static std::function on shutdown.
+            cls._orig_get_time = RobotController.get_time
+            cls._orig_timer_get_timestamp = Timer.get_timestamp
+            RobotController.get_time = staticmethod(cls.get_timestamp)  # type: ignore[method-assign]
+            Timer.get_timestamp = staticmethod(  # type: ignore[method-assign]
+                lambda: cls.get_timestamp() / 1_000_000_000.0
+            )
+            wpiutil.set_now_impl(cls.get_timestamp)
+            cls.periodic_before_user()
+        except Exception:
+            cls.end()
+            raise
 
     @classmethod
     def end(cls) -> None:

@@ -393,3 +393,12 @@ def test_wpilog_reader_replays_non_microsecond_nanosecond_timestamps():
             (1_020_000_456, 2.0, 11.0),
             (1_040_000_789, 3.0, 12.0),
         ]
+
+
+def test_wpilog_reader_missing_file_sets_invalid(capsys, tmp_path):
+    missing_path = str(tmp_path / "does_not_exist.wpilog")
+    reader = WPILOGReader(missing_path)
+    reader.start()
+    assert reader.is_valid is False
+    assert reader.update_table(LogTable(0, "/")) is False
+    assert "invalid data log" in capsys.readouterr().out
