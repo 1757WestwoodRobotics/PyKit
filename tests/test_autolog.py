@@ -433,3 +433,36 @@ def test_autolog_output_default_keys_template_and_staticmethod():
     assert table.get_boolean("Module/FR/Active", True) is False
     assert table.get_integer("Module/StaticCount", 0) == 4
     assert table.get_integer("Module/StaticBelow", 0) == 7
+
+
+def test_autolog_nested_lookup_avoids_full_table_scan(monkeypatch):
+    @autolog
+    @dataclass
+    class Leaf:
+        x: float = 0.0
+
+    @autolog
+    @dataclass
+    class Branch:
+        leaf: Optional[Leaf] = None
+
+    table = LogTable(1_000_000, "/")
+    Branch(leaf=Leaf(x=2.5)).to_log(table, "/Inputs")  # pylint: disable=no-member
+    table.put("/Unrelated/Other", 123)
+
+    class _NoIterDict(dict):
+        def __iter__(self):
+            raise AssertionError("nested from_log must not iterate table.data")
+
+    monkeypatch.setattr(table, "data", _NoIterDict(table.data))
+
+    dst = Branch()
+    dst.from_log(table, "/Inputs")  # pylint: disable=no-member
+    assert dst.leaf is not None
+    assert dst.leaf.x == 2.5
+
+    # Absent nested fields still reset Optional nested object back to None
+    empty_no_iter = _NoIterDict()
+    monkeypatch.setattr(table, "data", empty_no_iter)
+    dst.from_log(table, "/Inputs")  # pylint: disable=no-member
+    assert dst.leaf is None

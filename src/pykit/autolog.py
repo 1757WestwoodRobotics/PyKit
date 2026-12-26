@@ -519,6 +519,46 @@ def _is_2d_or_bytes_spec(specs: tuple[_TypeSpec, ...]) -> bool:
     )
 
 
+_FieldSpec = tuple[str, str, bool, tuple[_TypeSpec, ...]]
+_AUTOLOG_FIELD_SPECS: dict[type[typing.Any], list[_FieldSpec]] = {}
+_AUTOLOG_SUBKEYS_CACHE: dict[type[typing.Any], tuple[str, ...] | None] = {}
+
+
+def _get_autolog_subkeys(
+    target_cls: type[typing.Any], seen: frozenset[type[typing.Any]] = frozenset()
+) -> tuple[str, ...] | None:
+    if not seen and target_cls in _AUTOLOG_SUBKEYS_CACHE:
+        return _AUTOLOG_SUBKEYS_CACHE[target_cls]
+    if target_cls in seen:
+        return None
+    specs_list = _AUTOLOG_FIELD_SPECS.get(target_cls)
+    if specs_list is None:
+        return None
+
+    next_seen = seen | {target_cls}
+    keys: list[str] = []
+    for _, key_suffix, _, f_specs in specs_list:
+        nested_specs = [s for s in f_specs if s.is_autolog]
+        if nested_specs:
+            for spec in nested_specs:
+                child_keys = _get_autolog_subkeys(spec.field_type, next_seen)
+                if child_keys is None:
+                    return None
+                keys.extend(f"{key_suffix}{sub}" for sub in child_keys)
+            if len(nested_specs) < len(f_specs):
+                keys.append(key_suffix)
+        elif _is_2d_or_bytes_spec(f_specs):
+            keys.append(f"{key_suffix}/length")
+            keys.append(key_suffix)
+        else:
+            keys.append(key_suffix)
+
+    result = tuple(dict.fromkeys(keys))
+    if not seen:
+        _AUTOLOG_SUBKEYS_CACHE[target_cls] = result
+    return result
+
+
 _ClsT = typing.TypeVar("_ClsT", bound=type[typing.Any])
 
 
@@ -552,6 +592,8 @@ def autolog(
                     candidate_types = non_none
             specs = tuple(_TypeSpec(t) for t in candidate_types)
             field_specs.append((field.name, "/" + field.name, allows_none, specs))
+        _AUTOLOG_FIELD_SPECS[clS] = field_specs
+        _AUTOLOG_SUBKEYS_CACHE.pop(clS, None)
 
         def to_log(self: typing.Any, table: LogTable, prefix: str) -> None:
             for name, key_suffix, _, specs in field_specs:
@@ -576,9 +618,16 @@ def autolog(
 
                 autolog_specs = [s for s in specs if s.is_autolog]
                 if autolog_specs:
-                    sub_prefix = f"{full_key}/"
-                    if any(k.startswith(sub_prefix) for k in table.data):
-                        target_cls = autolog_specs[0].field_type
+                    target_cls = autolog_specs[0].field_type
+                    subkeys = _get_autolog_subkeys(target_cls)
+                    if subkeys is not None:
+                        has_nested = any(
+                            f"{full_key}{sub}" in table.data for sub in subkeys
+                        )
+                    else:
+                        sub_prefix = f"{full_key}/"
+                        has_nested = any(k.startswith(sub_prefix) for k in table.data)
+                    if has_nested:
                         if value is None or not isinstance(value, target_cls):
                             value = target_cls()
                         value.from_log(table, field_prefix)
