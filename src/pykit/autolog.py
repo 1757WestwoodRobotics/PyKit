@@ -18,20 +18,47 @@ class _HasAutoLogInfo(typing.Protocol):
     _autolog_output_info: typing.Dict[str, typing.Any]
 
 
+def _register_weak(
+    weak_map: weakref.WeakValueDictionary[int, typing.Any],
+    fallback_map: dict[int, typing.Any],
+    instance: typing.Any,
+) -> None:
+    obj_id = id(instance)
+    try:
+        weak_map[obj_id] = instance
+    except TypeError:
+        fallback_map[obj_id] = instance
+
+
+def _snapshot_weak(
+    weak_map: weakref.WeakValueDictionary[int, typing.Any],
+    fallback_map: dict[int, typing.Any],
+) -> typing.List[typing.Any]:
+    instances = list(weak_map.values())
+    if fallback_map:
+        instances.extend(fallback_map.values())
+    return instances
+
+
 class AutoLogInputManager:
     """Manages registered dataclass instances for automatic input logging."""
 
-    logged_classes: typing.List[typing.Any] = []
+    logged_classes: weakref.WeakValueDictionary[int, typing.Any] = (
+        weakref.WeakValueDictionary()
+    )
+    _unweakrefable_classes: dict[int, typing.Any] = {}
 
     @classmethod
     def register_class(cls, class_to_register: typing.Any) -> None:
         """Registers an autologged input instance."""
-        cls.logged_classes.append(class_to_register)
+        _register_weak(
+            cls.logged_classes, cls._unweakrefable_classes, class_to_register
+        )
 
     @classmethod
     def get_inputs(cls) -> typing.List[typing.Any]:
-        """Returns registered autologged input instances."""
-        return cls.logged_classes
+        """Returns live registered autologged input instances."""
+        return _snapshot_weak(cls.logged_classes, cls._unweakrefable_classes)
 
 
 _TEMPLATE_FIELD_RE = re.compile(r"\{([^{}]+)\}")
@@ -100,20 +127,15 @@ class AutoLogOutputManager:
     @classmethod
     def register_instance(cls, instance: typing.Any) -> None:
         """Explicitly registers an instance for output logging."""
-        obj_id = id(instance)
-        try:
-            cls.registered_instances[obj_id] = instance
-        except TypeError:
-            cls._unweakrefable_instances[obj_id] = instance
+        _register_weak(cls.registered_instances, cls._unweakrefable_instances, instance)
 
     @classmethod
     def publish_all(cls, table: LogTable, root_instance=None) -> None:
         """Publishes all registered members of tracked instances."""
         if root_instance is None:
-            instances = list(cls.registered_instances.values())
-            if cls._unweakrefable_instances:
-                instances.extend(cls._unweakrefable_instances.values())
-            root_instance = instances
+            root_instance = _snapshot_weak(
+                cls.registered_instances, cls._unweakrefable_instances
+            )
 
         seen: set[int] = set()
         for instance in root_instance:

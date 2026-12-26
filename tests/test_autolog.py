@@ -371,6 +371,28 @@ def test_autolog_optional_empty_2d_and_bytes_lists_replay():
     assert dst.packets is None
 
 
+def test_autolog_input_manager_releases_dropped_instances():
+    @autolog
+    @dataclass
+    class EphemeralInputs:
+        val: int = 1
+
+    AutoLogInputManager.logged_classes.clear()
+    AutoLogInputManager._unweakrefable_classes.clear()
+
+    kept = EphemeralInputs(10)
+    dropped = EphemeralInputs(20)
+    dropped_id = id(dropped)
+    assert id(kept) in AutoLogInputManager.logged_classes
+    assert dropped_id in AutoLogInputManager.logged_classes
+    assert kept in AutoLogInputManager.get_inputs()
+
+    del dropped
+    gc.collect()
+    assert dropped_id not in AutoLogInputManager.logged_classes
+    assert AutoLogInputManager.get_inputs() == [kept]
+
+
 def test_autolog_int_logged_into_float_and_list_float_fields():
     @autolog
     @dataclass

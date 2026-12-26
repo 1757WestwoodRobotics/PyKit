@@ -271,6 +271,7 @@ class Logger:
         cls.check_console = True
         cls.robot_base_prefix = "LoggedRobot"
         AutoLogInputManager.logged_classes.clear()
+        AutoLogInputManager._unweakrefable_classes.clear()
         AutoLogOutputManager.registered_instances.clear()
         AutoLogOutputManager._unweakrefable_instances.clear()
         AlertLogger.reset()
