@@ -402,3 +402,43 @@ def test_wpilog_reader_missing_file_sets_invalid(capsys, tmp_path):
     assert reader.is_valid is False
     assert reader.update_table(LogTable(0, "/")) is False
     assert "invalid data log" in capsys.readouterr().out
+
+
+def test_wpilog_writer_write_error_sets_fault_and_end_skips_ascope_when_unopened(
+    monkeypatch, tmp_path
+):
+    ascope_file = tmp_path / "ascope-log-path.txt"
+    monkeypatch.setattr("pykit.wpilog.wpilogwriter.gettempdir", lambda: str(tmp_path))
+
+    # Never opened -> end() must not write ascope-log-path.txt even with ALWAYS
+    monkeypatch.setattr(RobotBase, "is_real", staticmethod(lambda: True))
+    monkeypatch.setattr(RobotBase, "is_simulation", staticmethod(lambda: False))
+    monkeypatch.setattr(USBDriveUtil, "is_usb_mounted", staticmethod(lambda _p: False))
+    unopened = WPILOGWriter("/U/logs").with_advantage_scope_open_behavior(
+        AdvantageScopeOpenBehavior.ALWAYS
+    )
+    unopened.start()
+    monkeypatch.setattr(RobotBase, "is_real", staticmethod(lambda: False))
+    monkeypatch.setattr(RobotBase, "is_simulation", staticmethod(lambda: True))
+    unopened.end()
+    assert not ascope_file.exists()
+
+    # Mid-run write error sets _file_fault and _failed_alert cleanly
+    log_path = str(tmp_path / "fault.wpilogxz")
+    writer = WPILOGWriter(log_path).with_advantage_scope_open_behavior(
+        AdvantageScopeOpenBehavior.ALWAYS
+    )
+    writer.start()
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("disk removed")
+
+    monkeypatch.setattr(writer.log, "flush", _boom)
+    t1 = LogTable(1_000_000_000, "/")
+    t1.put("Val", 1)
+    writer.put_table(t1)
+    assert writer.get_file_fault() is True
+    assert writer.is_open is False
+    writer.end()
+    assert not ascope_file.exists()
+    WPILOGWriter._failed_alert.set(False)  # pylint: disable=protected-access

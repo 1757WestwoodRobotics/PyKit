@@ -125,6 +125,7 @@ class WPILOGWriter(LogDataReceiver):
         self._ds_attached_ns: Optional[int] = None
         self._log_date: Optional[datetime.datetime] = None
         self._log_match_text = ""
+        self._last_rename_target: Optional[str] = None
         self.entry_ids: dict[str, int] = {}
         self.entry_types: dict[str, LogValue.LoggableType] = {}
         self.entry_metadata: dict[str, str] = {}
@@ -252,6 +253,7 @@ class WPILOGWriter(LogDataReceiver):
         self._last_log_values = {}
         self._log_date = None
         self._log_match_text = ""
+        self._last_rename_target = None
         self._ds_attached_ns = None
         self._file_fault = False
 
@@ -269,11 +271,15 @@ class WPILOGWriter(LogDataReceiver):
 
     def end(self) -> None:
         """Flushes buffered records, closes the `.wpilog` file, and notifies AdvantageScope."""
+        was_open = self.is_open
         self._waiting_for_mount = False
         self.close()
 
-        if not RobotBase.is_simulation() or (
-            self._open_behavior == AdvantageScopeOpenBehavior.NEVER
+        if (
+            not was_open
+            or self._file_fault
+            or not RobotBase.is_simulation()
+            or self._open_behavior == AdvantageScopeOpenBehavior.NEVER
         ):
             return
 
@@ -319,7 +325,10 @@ class WPILOGWriter(LogDataReceiver):
             case _:
                 match_type = MatchType.NONE
 
-        if self._log_match_text == "" and match_type != MatchType.NONE:
+        fms_attached = table.get("DriverStation/FMSAttached", False)
+        if (
+            fms_attached or self._log_match_text == ""
+        ) and match_type != MatchType.NONE:
             prefix_map = {
                 MatchType.PRACTICE: "p",
                 MatchType.QUALIFICATION: "q",
@@ -345,7 +354,11 @@ class WPILOGWriter(LogDataReceiver):
         ext = self._get_extension()
         filename += ext
 
-        if self.filename != filename and self.is_open:
+        if (
+            self.filename != filename
+            and filename != self._last_rename_target
+            and self.is_open
+        ):
             old_path = os.path.join(self.folder, self.filename)
             candidate = filename
             new_path = os.path.join(self.folder, candidate)
@@ -365,6 +378,7 @@ class WPILOGWriter(LogDataReceiver):
                     self.filename = candidate
                 except OSError:
                     pass
+            self._last_rename_target = filename
 
     def put_table(self, table: LogTable) -> None:
         """Serializes changed entries from `table` into the `.wpilog` file."""
@@ -392,8 +406,6 @@ class WPILOGWriter(LogDataReceiver):
             self._update_auto_rename(table)
 
         timestamp = table.get_timestamp()
-        self.log.append_integer(self.timestamp_id, timestamp, timestamp)
-
         entry_ids = self.entry_ids
         entry_types = self.entry_types
         entry_metadata = self.entry_metadata
@@ -402,55 +414,70 @@ class WPILOGWriter(LogDataReceiver):
         dispatch = self._append_dispatch
         all_metadata = table.get_all_metadata(False)
 
-        for key, new_value in table.data.items():
-            field_metadata = all_metadata.get(key)
-            if new_value is last_log_values.get(key) and field_metadata is None:
-                continue
-            val = new_value.value
-            field_type = new_value.log_type
-            metadata = _build_metadata_json(field_metadata, new_value.unit)
+        try:
+            self.log.append_integer(self.timestamp_id, timestamp, timestamp)
 
-            if key not in entry_ids:
-                entry_id = self.log.start(
-                    key,
-                    new_value.get_wpilog_type(),
-                    metadata,
-                    timestamp,
-                )
-                entry_ids[key] = entry_id
-                entry_types[key] = field_type
-                entry_metadata[key] = metadata
-
-                last_values[key] = val
-                last_log_values[key] = new_value
-                dispatch[field_type.value](entry_id, val, timestamp)
-            else:
-                if field_type != entry_types[key]:
-                    print(
-                        f"[WPILOGWriter] Type of {key} changed from "
-                        f"{entry_types[key]} to {field_type}, skipping log"
-                    )
+            for key, new_value in table.data.items():
+                field_metadata = all_metadata.get(key)
+                if new_value is last_log_values.get(key) and field_metadata is None:
                     continue
+                val = new_value.value
+                field_type = new_value.log_type
+                metadata = _build_metadata_json(field_metadata, new_value.unit)
 
-                entry_id = entry_ids[key]
-                if metadata != entry_metadata.get(key):
-                    self.log.set_metadata(entry_id, metadata, timestamp)
+                if key not in entry_ids:
+                    entry_id = self.log.start(
+                        key,
+                        new_value.get_wpilog_type(),
+                        metadata,
+                        timestamp,
+                    )
+                    entry_ids[key] = entry_id
+                    entry_types[key] = field_type
                     entry_metadata[key] = metadata
 
-                old_val = last_values.get(key, _SENTINEL)
-                if old_val is _SENTINEL or not typed_values_equal(val, old_val):
                     last_values[key] = val
                     last_log_values[key] = new_value
                     dispatch[field_type.value](entry_id, val, timestamp)
                 else:
-                    last_log_values[key] = new_value
+                    if field_type != entry_types[key]:
+                        print(
+                            f"[WPILOGWriter] Type of {key} changed from "
+                            f"{entry_types[key]} to {field_type}, skipping log"
+                        )
+                        continue
 
-        self.log.flush()
+                    entry_id = entry_ids[key]
+                    if metadata != entry_metadata.get(key):
+                        self.log.set_metadata(entry_id, metadata, timestamp)
+                        entry_metadata[key] = metadata
+
+                    old_val = last_values.get(key, _SENTINEL)
+                    if old_val is _SENTINEL or not typed_values_equal(val, old_val):
+                        last_values[key] = val
+                        last_log_values[key] = new_value
+                        dispatch[field_type.value](entry_id, val, timestamp)
+                    else:
+                        last_log_values[key] = new_value
+
+            self.log.flush()
+        except (OSError, RuntimeError) as e:
+            print(f"[WPILOGWriter] Failed while writing WPILOG file! ({e})")
+            self.is_open = False
+            self._waiting_for_mount = False
+            self._file_fault = True
+            self._failed_alert.set(True)
 
     def close(self) -> None:
         """Flushes and closes the underlying log writer."""
         self._is_started = False
         if self.is_open:
-            self.log.flush()
-            self.log.stop()
-            self.is_open = False
+            try:
+                self.log.flush()
+                self.log.stop()
+            except (OSError, RuntimeError) as e:
+                print(f"[WPILOGWriter] Failed while closing WPILOG file! ({e})")
+                self._file_fault = True
+                self._failed_alert.set(True)
+            finally:
+                self.is_open = False
