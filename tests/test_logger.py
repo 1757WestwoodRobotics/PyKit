@@ -560,3 +560,24 @@ def test_logger_cycle_timestamp_stable_and_replay_metadata(monkeypatch):
         == "ReplayBot"
     )
     _reset_logger()
+
+
+def test_logger_run_every_n_and_fault_getters():
+    _reset_logger()
+    Logger.AdvancedHooks.disable_robot_base_check()
+    Logger.start()
+
+    calls: list[int] = []
+    # start() runs cycle 1
+    Logger.run_every_n(2, lambda: calls.append(Logger.cycle_count))
+    Logger.periodic_before_user()  # cycle 2
+    Logger.run_every_n(2, lambda: calls.append(Logger.cycle_count))
+    Logger.periodic_before_user()  # cycle 3
+    Logger.run_every_n(2, lambda: calls.append(Logger.cycle_count))
+    Logger.periodic_before_user()  # cycle 4
+    Logger.run_every_n(2, lambda: calls.append(Logger.cycle_count))
+
+    assert calls == [2, 4]
+    assert Logger.get_receiver_queue_fault() is False
+    assert Logger.get_console_fault() is False
+    _reset_logger()

@@ -4,7 +4,7 @@ import inspect
 import os
 import sys
 import threading
-from typing import Any
+from typing import Any, Callable
 
 from wpilib import RobotBase, RobotController, Timer, deployinfo
 import ntcore
@@ -102,6 +102,7 @@ class Logger:
     _receiver_thread: ReceiverThread | None = None
 
     _receiver_queue_fault: bool = False
+    _console_fault: bool = False
     _last_receiver_queue_fault_ns: int = -(10**18)
     _receiver_queue_warning_start_ns: int | None = None
     _last_receiver_queue_warning_ns: int = -(10**18)
@@ -144,6 +145,7 @@ class Logger:
         tunables.TunableRegistry.reset()
         cls._receiver_thread = None
         cls._receiver_queue_fault = False
+        cls._console_fault = False
         cls._last_receiver_queue_fault_ns = -(10**18)
         cls._receiver_queue_warning_start_ns = None
         cls._last_receiver_queue_warning_ns = -(10**18)
@@ -475,6 +477,22 @@ class Logger:
                 Timer.get_timestamp = cls._orig_timer_get_timestamp  # type: ignore[method-assign]
                 cls._orig_timer_get_timestamp = None
             wpiutil.set_now_impl(None)
+
+    @classmethod
+    def get_receiver_queue_fault(cls) -> bool:
+        """Returns True if the receiver queue overflowed and dropped frames."""
+        return cls._receiver_queue_fault
+
+    @classmethod
+    def get_console_fault(cls) -> bool:
+        """Returns True if console log capture failed."""
+        return cls._console_fault
+
+    @classmethod
+    def run_every_n(cls, n: int, func: Callable[[], Any]) -> None:
+        """Runs `func` once every `n` loop cycles when called periodically."""
+        if n > 0 and cls.cycle_count % n == 0:
+            func()
 
     @classmethod
     def get_timestamp(cls) -> int:
