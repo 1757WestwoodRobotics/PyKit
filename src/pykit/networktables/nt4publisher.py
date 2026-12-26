@@ -62,7 +62,14 @@ class NT4Publisher(LogDataReceiver):
         all_metadata = table.get_all_metadata(False)
 
         for raw_key, new_value in table.data.items():
+            field_metadata = all_metadata.get(raw_key)
             if new_value is last_log_values.get(raw_key):
+                if (
+                    field_metadata is not None
+                    and (topic_key := topic_keys.get(raw_key)) is not None
+                    and topic_key in publishers
+                ):
+                    self._sync_metadata(topic_key, field_metadata, new_value.unit)
                 continue
 
             nt4_type = new_value.get_nt4_type()

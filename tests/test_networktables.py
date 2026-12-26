@@ -90,3 +90,22 @@ def test_nt4_publisher_nan_and_type_change(capsys):
     t3.put("NaNVal", 2.5)
     pub.put_table(t3)
     assert math.isclose(nan_sub.get(), 2.5)
+
+
+def test_nt4_publisher_syncs_late_metadata_when_value_unchanged():
+    inst = ntcore.NetworkTableInstance.get_default()
+    inst.start_local()
+
+    pub = NT4Publisher(act_like_akit=True)
+    t1 = LogTable(1_000_000_000, "/")
+    t1.put("MetaField", 1.0)
+    pub.put_table(t1)
+
+    t2 = LogTable(2_000_000_000, "/")
+    t2.put("MetaField", 1.0)
+    t2.data["/MetaField"] = t1.data["/MetaField"]
+    t2.set_metadata("MetaField", "detail", "Updated description")
+    pub.put_table(t2)
+
+    topic = inst.get_topic("/AdvantageKit/MetaField")
+    assert topic.get_properties().get("detail") == "Updated description"
