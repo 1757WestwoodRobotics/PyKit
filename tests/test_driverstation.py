@@ -38,6 +38,7 @@ def test_driverstation_save_and_load():
     assert table.get_integer("Joystick0/ButtonValues", 0) == 5
     assert table.get_integer("Joystick0/ButtonsAvailable", 0) == 0xFF
     assert table.get_float_array("Joystick0/AxisValues", [])[:2] == [0.75, -0.5]
+    assert len(table.get_integer_array("Joystick0/AxisRawValues", [])) >= 2
     assert table.get_integer_array("Joystick0/POVValues", [])[:1] == [
         POVDirection.RIGHT.value
     ]
@@ -112,3 +113,22 @@ def test_driverstation_uint64_buttons_bit63():
     LoggedDriverStation.load_from_table(table)
 
     assert DriverStationBackend.get_stick_buttons(0) == high_bit_mask
+
+
+def test_driverstation_clears_disconnected_joystick_metadata():
+    DriverStationSim.reset_data()
+    RobotState.observe_user_program_starting()
+    DriverStationSim.set_ds_attached(True)
+    DriverStationSim.set_joystick_name(0, "Gamepad F310")
+    DriverStationSim.set_joystick_is_gamepad(0, True)
+    DriverStationSim.notify_new_data()
+
+    disconnected_table = LogTable(3_000_000, "/")
+    disconnected_table.put("DSAttached", True)
+    disconnected_table.put("Joystick0/Connected", False)
+    disconnected_table.put("Joystick0/Name", "Gamepad F310")
+    disconnected_table.put("Joystick0/IsGamepad", True)
+    LoggedDriverStation.load_from_table(disconnected_table)
+
+    assert DriverStationBackend.get_joystick_name(0) == ""
+    assert DriverStationBackend.get_joystick_is_gamepad(0) is False

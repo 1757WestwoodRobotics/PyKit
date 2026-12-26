@@ -186,6 +186,11 @@ class LoggedDriverStation:
                 "Normalized values (-1.0 to 1.0) for each analog axis on this controller.",
             )
             joy.set_metadata(
+                "AxisRawValues",
+                "detail",
+                "Raw integer values for each analog axis on this controller.",
+            )
+            joy.set_metadata(
                 "TouchpadCount",
                 "detail",
                 "Number of touchpads present on this controller.",
@@ -266,10 +271,15 @@ class LoggedDriverStation:
             axes_avail = _AXES_BUF.available
             axis_count = axes_avail.bit_length()
             axis_vals = list(_AXES_BUF.axes[:axis_count]) if axis_count > 0 else []
+            axis_raw_vals = list(_AXES_BUF.raw[:axis_count]) if axis_count > 0 else []
             table.put(pref + "AxesAvailable", axes_avail)
             table.put_value(
                 pref + "AxisValues",
                 LogValue.with_type(LogValue.LoggableType.FLOAT_ARRAY, axis_vals),
+            )
+            table.put_value(
+                pref + "AxisRawValues",
+                LogValue.with_type(LogValue.LoggableType.INTEGER_ARRAY, axis_raw_vals),
             )
 
             tp_count = _TOUCHPADS_BUF.count
@@ -361,6 +371,11 @@ class LoggedDriverStation:
                 DriverStationSim.set_joystick_supported_outputs(
                     port, table.get_integer(pref + "SupportedOutputs", 0)
                 )
+            else:
+                DriverStationSim.set_joystick_name(port, "")
+                DriverStationSim.set_joystick_gamepad_type(port, 0)
+                DriverStationSim.set_joystick_is_gamepad(port, False)
+                DriverStationSim.set_joystick_supported_outputs(port, 0)
 
             buttons_avail = _int64_to_uint64(
                 table.get_integer(pref + "ButtonsAvailable", 0)
