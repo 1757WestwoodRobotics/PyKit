@@ -19,9 +19,11 @@ def _get_status_url() -> str | None:
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            for _, iface_name in socket.if_nameindex():
-                if iface_name == "lo":
-                    continue
+            ifaces = sorted(
+                (name for _, name in socket.if_nameindex() if name != "lo"),
+                key=lambda name: (name != "eth0", name),
+            )
+            for iface_name in ifaces:
                 try:
                     packed = fcntl.ioctl(
                         sock.fileno(),
@@ -58,16 +60,21 @@ class RadioLogger:
 
     @classmethod
     def _poll(cls) -> None:
-        if cls._status_url is None:
-            cls._status_url = _get_status_url()
-        if cls._status_url is None:
-            return
+        with cls._lock:
+            status_url = cls._status_url
+        if status_url is None:
+            status_url = _get_status_url()
+            if status_url is None:
+                return
+            with cls._lock:
+                if cls._status_url is None:
+                    cls._status_url = status_url
+                else:
+                    status_url = cls._status_url
 
         response_str = ""
         try:
-            with urllib.request.urlopen(
-                cls._status_url, timeout=cls._timeout_secs
-            ) as resp:
+            with urllib.request.urlopen(status_url, timeout=cls._timeout_secs) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 response_str = json.dumps(json.loads(raw), separators=(",", ":"))
         except (urllib.error.URLError, OSError, TimeoutError, ValueError):

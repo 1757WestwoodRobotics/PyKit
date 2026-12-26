@@ -451,7 +451,22 @@ def test_radiologger_url_resolution_json_minification_and_end_reset(monkeypatch)
         "fcntl",
         SimpleNamespace(ioctl=lambda *_args: fake_ioctl_result),
     )
-    monkeypatch.setattr(socket, "if_nameindex", lambda: [(1, "lo"), (2, "eth0")])
+    monkeypatch.setattr(
+        socket, "if_nameindex", lambda: [(1, "lo"), (2, "usb0"), (3, "eth0")]
+    )
+    assert _get_status_url() == "http://10.17.57.1/status"
+
+    # Prefer eth0 over other 10.x.y.* interfaces when multiple exist
+    def _multi_ioctl(_fd, _req, packed_name):
+        name = packed_name.split(b"\x00", 1)[0].decode("utf-8")
+        octets = [10, 99, 99, 5] if name == "usb0" else [10, 17, 57, 5]
+        return b"\x00" * 20 + bytes(octets) + b"\x00" * 20
+
+    monkeypatch.setitem(
+        sys.modules,
+        "fcntl",
+        SimpleNamespace(ioctl=_multi_ioctl),
+    )
     assert _get_status_url() == "http://10.17.57.1/status"
 
     class _FakeResp(io.BytesIO):
