@@ -111,7 +111,7 @@ Other Classes & Enums
 WPILib 2027 Hardware & Telemetry Changes
 ----------------------------------------
 
-* **System Stats:** Removed roboRIO-only ``getFPGAVersion``, ``getFPGARevision``, and ``getFPGAButton``. Added ``3v3Voltage``, ``3v3Current``, ``3v3Enabled``, ``3v3FaultCount``, ``InputVoltage``, ``CPU/Temperature``, ``EpochTimeValid``, ``Versions/WPILib``, and ``Versions/PyKit``.
+* **System Stats:** Removed roboRIO-only ``getFPGAVersion``, ``getFPGARevision``, and ``getFPGAButton``. Added ``BatteryVoltage``, ``SystemActive``, ``3v3Current``, ``CPU/Temperature``, ``CPU/Utilization``, ``Memory/*``, ``Storage/*``, ``Network/*``, ``Faults/*``, ``FaultCounts/*``, ``EpochTimeValid``, ``IMU/*``, ``Versions/OS/*``, ``Versions/WPILib``, and ``Versions/PyKit``.
 * **Power Distribution:** Now requires a ``CANPort``: ``LoggedPowerDistribution(bus_id=CANPort.CAN_S0, module_id=None, module_type=None)``. Logs ``ChannelCurrent``, ``ChannelCount``, ``Faults``, and ``StickyFaults`` instead of ``ChannelCurrentsList`` / ``ChannelCurrentsTotal``.
 * **Driver Station:** Uses ``DriverStationBackend``, ``MatchState``, ``DriverStationSim``, and ``hal.get_all_joystick_data()``.
 

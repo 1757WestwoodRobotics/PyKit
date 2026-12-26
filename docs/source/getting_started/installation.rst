@@ -100,6 +100,6 @@ Move motor controllers, sensors, and vendor SDK calls out of subsystem logic int
 4. Verify Timestamp & 2027 Conventions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-* **Nanoseconds everywhere:** ``Logger.get_timestamp()``, ``RobotController.get_time()``, and ``Timer.get_timestamp()`` all return integer nanoseconds (deterministically patched during replay). Use ``RobotController.get_monotonic_time()`` only for non-deterministic hardware timing inside IO classes.
+* **Nanoseconds everywhere:** ``Logger.get_timestamp()`` and ``RobotController.get_time()`` return integer nanoseconds, while ``Timer.get_timestamp()`` returns seconds as a float (all deterministically patched during replay). Use ``RobotController.get_monotonic_time()`` only for non-deterministic hardware timing inside IO classes.
 * **No ``SmartDashboard`` / ``SendableChooser``:** Use WPILib ``2027`` ``tunables`` (``tunables.Selectable``, ``tunables.add_double``, ``tunables.publish``) and ``wpiutil.Alert`` instead; PyKit's :class:`~pykit.loggedtunablebackend.LoggedTunableBackend` automatically logs and replays all ``tunables`` entries.
 * **No ``LiveWindow`` or ``wpilib.run()``:** Use ``wpilib.RobotBase.main(Robot)``.
