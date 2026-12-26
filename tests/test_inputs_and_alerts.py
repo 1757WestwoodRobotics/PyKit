@@ -39,6 +39,28 @@ def test_alert_logger_groups():
     ]
 
 
+def test_alert_logger_skips_redundant_writes_until_state_changes():
+    AlertSim.reset_data()
+    AlertLogger.reset()
+
+    alert = Alert("err-1", "Fault active", Alert.Level.HIGH)
+    alert.set(True)
+
+    table = LogTable(1_000_000, "/RealOutputs/")
+    AlertLogger.periodic(table)
+    assert table.get_string_array("Alerts/errors", []) == ["Fault active"]
+
+    # Mutate table externally; unchanged alert state short-circuits before writing again
+    table.data.clear()
+    AlertLogger.periodic(table)
+    assert not table.data
+
+    # Toggling alert triggers a fresh update
+    alert.set(False)
+    AlertLogger.periodic(table)
+    assert not table.get_string_array("Alerts/errors", [])
+
+
 def test_alert_logger_merges_default_and_resets_across_logger_restart():
     AlertSim.reset_data()
     Logger.end()

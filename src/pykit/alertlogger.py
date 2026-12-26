@@ -19,6 +19,9 @@ class _GroupKeys:
         self.infos_key = f"{table}/infos"
 
 
+_AlertSignature = list[tuple[str, bool, Alert.Level, str]]
+
+
 class AlertLogger:
     """Logs active WPILib `Alert` entries into output tables matching AdvantageKit v27."""
 
@@ -26,32 +29,40 @@ class AlertLogger:
     _last_payload: dict[
         str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]
     ] = {}
+    _last_signature: _AlertSignature | None = None
 
     @classmethod
     def reset(cls) -> None:
         """Clears cached alert group keys and payloads (used between test runs)."""
         cls._group_keys_cache.clear()
         cls._last_payload.clear()
+        cls._last_signature = None
 
     @classmethod
     def periodic(cls, output_table: LogTable) -> None:
         """Reads all WPILib alerts and records changed groups to `output_table`."""
+        signature: _AlertSignature = [
+            (info.group, info.is_active(), info.level, info.text)
+            for info in AlertSim.get_all()
+        ]
+        if signature == cls._last_signature:
+            return
+        cls._last_signature = signature
+
         grouped: dict[str, tuple[list[str], list[str], list[str]]] = {}
-        for info in AlertSim.get_all():
-            group = info.group
+        for group, active, level, text in signature:
             table_name = "Alerts" if group in ("", "Alerts") else f"AlertGroups/{group}"
             if table_name not in grouped:
                 grouped[table_name] = ([], [], [])
-            if not info.is_active():
+            if not active:
                 continue
             errors, warnings, infos = grouped[table_name]
-            level = info.level
             if level == _HIGH:
-                errors.append(info.text)
+                errors.append(text)
             elif level == _MEDIUM:
-                warnings.append(info.text)
+                warnings.append(text)
             elif level == _LOW:
-                infos.append(info.text)
+                infos.append(text)
 
         for table_name, (errors, warnings, infos) in grouped.items():
             keys = cls._group_keys_cache.get(table_name)
