@@ -300,6 +300,18 @@ def test_logged_system_stats_parity_and_system_server(monkeypatch):
         ) == pytest.approx(2.0)
         assert root.get_integer("SystemStats/Network/USBTether/RX/Packets", 0) == 3
 
+        # Single active USB interface (usb1 unpublished/empty) must still preserve usb0
+        usb1_pub.close()
+        usb1_empty = diag_table.get_double_array_topic("usb1").publish()
+        usb1_empty.set([])
+        sys_inst.flush_local()
+        LoggedSystemStats.save_to_table(root.get_subtable("SystemStats"))
+        assert root.get_double(
+            "SystemStats/Network/USBTether/RX/Kilobytes", 0.0
+        ) == pytest.approx(1.0)
+        assert root.get_integer("SystemStats/Network/USBTether/RX/Packets", 0) == 1
+        usb1_empty.close()
+
         assert root.get_double(
             "SystemStats/Network/CAN0/MaxBandwidth", 0.0
         ) == pytest.approx(5.0)

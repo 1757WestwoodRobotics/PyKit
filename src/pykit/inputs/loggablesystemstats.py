@@ -725,7 +725,10 @@ class LoggedSystemStats:
         )
         usb0 = cls._network_usb0_sub.get()
         usb1 = cls._network_usb1_sub.get()
-        usb_status = [usb0[i] + usb1[i] for i in range(min(len(usb0), len(usb1)))]
+        usb_status = [
+            (usb0[i] if i < len(usb0) else 0.0) + (usb1[i] if i < len(usb1) else 0.0)
+            for i in range(max(len(usb0), len(usb1)))
+        ]
         _log_network_direction_status(
             table.get_subtable("Network/USBTether"), usb_status
         )
