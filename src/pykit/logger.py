@@ -212,8 +212,7 @@ class Logger:
                 "[PyKit] WARNING: Logger.record_metadata() called after Logger.start(); ignored."
             )
             return
-        if not cls.is_replay():
-            cls.metadata[key] = value
+        cls.metadata[key] = value
 
     @classmethod
     def record_deploy_metadata(cls) -> None:
@@ -476,9 +475,9 @@ class Logger:
     @classmethod
     def get_timestamp(cls) -> int:
         """Returns the current frame timestamp in nanoseconds."""
-        if cls.is_replay():
-            return cls.entry.get_timestamp()
-        return int(RobotController.get_monotonic_time())
+        if not cls.running:
+            return int(RobotController.get_monotonic_time())
+        return cls.entry.get_timestamp()
 
     @classmethod
     def periodic_before_user(cls) -> None:

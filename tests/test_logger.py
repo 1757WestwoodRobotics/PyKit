@@ -501,3 +501,47 @@ def test_radiologger_auto_starts_on_real_robot(monkeypatch):
         assert RadioLogger._notifier is not None
     finally:
         RadioLogger.end()
+
+
+def test_logger_cycle_timestamp_stable_and_replay_metadata(monkeypatch):
+    _reset_logger()
+    Logger.AdvancedHooks.disable_robot_base_check()
+
+    now_ns = [5_000_000_000]
+    monkeypatch.setattr(RobotController, "get_monotonic_time", lambda: now_ns[0])
+
+    class _OneFrameReplay(LogReplaySource):
+        def start(self) -> None:
+            pass
+
+        def update_table(self, table: LogTable) -> bool:
+            table.set_timestamp(1_234_000_000)
+            return True
+
+    # Live mode holds cycle-start timestamp across intra-cycle monotonic clock changes
+    Logger.start()
+    assert Logger.get_timestamp() == 5_000_000_000
+    now_ns[0] = 5_015_000_000
+    assert Logger.get_timestamp() == 5_000_000_000
+    assert RobotController.get_time() == 5_000_000_000
+    Logger.periodic_before_user()
+    assert Logger.get_timestamp() == 5_015_000_000
+    _reset_logger()
+
+    # Replay metadata records pre-start metadata into ReplayMetadata and
+    # get_timestamp() falls back to monotonic time while stopped
+    Logger.AdvancedHooks.disable_robot_base_check()
+    Logger.set_replay_source(_OneFrameReplay())
+    assert Logger.get_timestamp() == 5_015_000_000
+    Logger.record_metadata("Robot", "ReplayBot")
+    receiver = MockReceiver()
+    Logger.add_data_receiver(receiver)
+    Logger.start()
+    assert Logger.get_timestamp() == 1_234_000_000
+    Logger.periodic_after_user()
+    Logger.end()
+    assert (
+        receiver.received_tables[0].get_string("ReplayMetadata/Robot", "")
+        == "ReplayBot"
+    )
+    _reset_logger()
