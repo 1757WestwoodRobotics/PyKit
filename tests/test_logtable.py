@@ -324,6 +324,15 @@ def test_logtable_clear_caches():
     assert not logtable._bridge_backend.type_cache
     assert not logtable._bridge_backend.schema_cache
 
+    # Re-logging at the same key after clear_caches must still emit .type and schemas
+    t2 = LogTable(2_000_000, "/")
+    t2.put("FieldCacheTest", field)
+    assert t2.get_string("FieldCacheTest/.type", "") == "Field2d"
+    assert "/.schema/struct:Pose2d" in t2.data
+    assert t2.get_struct_array("FieldCacheTest/Robot", Pose2d, []) == [
+        Pose2d(1.0, 2.0, Rotation2d(0.5))
+    ]
+
 
 def test_logtable_get_typed_list_float_array():
     table = LogTable(1_000_000, "/")

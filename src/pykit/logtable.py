@@ -27,6 +27,8 @@ _DISPATCH_OTHER = 6
 _BRIDGE_PREFIX = "/_pykit_bridge"
 _BRIDGE_LOCK = threading.Lock()
 _bridge_backend: Optional["_LogTableTelemetryBackend"] = None
+_bridge_generation = 0
+_registered_bridge_generation = -1
 
 _NATIVE_TELEMETRY_LOGGABLE = getattr(
     getattr(telemetry, "_telemetry", None), "TelemetryLoggable", None
@@ -249,18 +251,19 @@ class _LogTableTelemetryBackend(telemetry.TelemetryBackend):
 def _write_telemetry_loggable(
     table: "LogTable", key: str, value: Any, unit: Optional[str] = None
 ) -> None:
-    global _bridge_backend  # pylint: disable=global-statement
+    global _bridge_backend, _registered_bridge_generation  # pylint: disable=global-statement
     with _BRIDGE_LOCK:
         if _bridge_backend is None:
             _bridge_backend = _LogTableTelemetryBackend()
-            telemetry.TelemetryRegistry.register_backend(
-                _BRIDGE_PREFIX, _bridge_backend
-            )
+        bridge_root = f"{_BRIDGE_PREFIX}/{_bridge_generation}"
+        if _registered_bridge_generation != _bridge_generation:
+            telemetry.TelemetryRegistry.register_backend(bridge_root, _bridge_backend)
+            _registered_bridge_generation = _bridge_generation
 
         telem_type = value.get_telemetry_type()
         full_path = (table.prefix + key).strip("/") or "root"
-        slot_table = telemetry.get_table(f"{_BRIDGE_PREFIX}/{telem_type}")
-        slot_prefix = f"{_BRIDGE_PREFIX}/{telem_type}/{full_path}/"
+        slot_table = telemetry.get_table(f"{bridge_root}/{telem_type}")
+        slot_prefix = f"{bridge_root}/{telem_type}/{full_path}/"
 
         _bridge_backend.active_table = table
         _bridge_backend.slot_prefix = slot_prefix
@@ -322,12 +325,14 @@ class LogTable:
     @staticmethod
     def clear_caches() -> None:
         """Clears module-level telemetry bridge, class dispatch, and failure-throttle caches."""
+        global _bridge_generation  # pylint: disable=global-statement
         _last_insert_failure_times.clear()
         _CLASS_DISPATCH_CACHE.clear()
         with _BRIDGE_LOCK:
             if _bridge_backend is not None:
                 _bridge_backend.type_cache.clear()
                 _bridge_backend.schema_cache.clear()
+            _bridge_generation += 1
 
     def get_timestamp(self) -> int:
         """Gets the table frame timestamp in nanoseconds."""
