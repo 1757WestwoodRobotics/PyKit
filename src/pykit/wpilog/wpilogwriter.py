@@ -21,6 +21,7 @@ from pykit.wpilog.wpilogencoder import WPILOGEncoder
 
 _ASCOPE_FILENAME = "ascope-log-path.txt"
 _SENTINEL = object()
+_FLUSH_PERIOD_NS = 250_000_000
 _TIMESTAMP_UPDATE_DELAY_NS = 5_000_000_000
 _MOUNT_CHECK_PERIOD_NS = 250_000_000
 _MOUNT_TIMEOUT_NS = 15_000_000_000
@@ -126,6 +127,7 @@ class WPILOGWriter(LogDataReceiver):
         self._log_date: Optional[datetime.datetime] = None
         self._log_match_text = ""
         self._last_rename_target: Optional[str] = None
+        self._last_flush_ns = 0
         self.entry_ids: dict[str, int] = {}
         self.entry_types: dict[str, LogValue.LoggableType] = {}
         self.entry_metadata: dict[str, str] = {}
@@ -255,6 +257,7 @@ class WPILOGWriter(LogDataReceiver):
         self._log_match_text = ""
         self._last_rename_target = None
         self._ds_attached_ns = None
+        self._last_flush_ns = 0
         self._file_fault = False
 
         if self._usb_prefix is not None and not USBDriveUtil.is_usb_mounted(
@@ -460,7 +463,9 @@ class WPILOGWriter(LogDataReceiver):
                     else:
                         last_log_values[key] = new_value
 
-            self.log.flush()
+            if (timestamp - self._last_flush_ns) > _FLUSH_PERIOD_NS:
+                self._last_flush_ns = timestamp
+                self.log.flush()
         except (OSError, RuntimeError) as e:
             print(f"[WPILOGWriter] Failed while writing WPILOG file! ({e})")
             self.is_open = False

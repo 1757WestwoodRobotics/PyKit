@@ -442,3 +442,31 @@ def test_wpilog_writer_write_error_sets_fault_and_end_skips_ascope_when_unopened
     writer.end()
     assert not ascope_file.exists()
     WPILOGWriter._failed_alert.set(False)  # pylint: disable=protected-access
+
+
+def test_wpilog_writer_throttles_flush_to_250ms(monkeypatch, tmp_path):
+    log_path = str(tmp_path / "flush_cadence.wpilogxz")
+    writer = WPILOGWriter(log_path).with_advantage_scope_open_behavior(
+        AdvantageScopeOpenBehavior.NEVER
+    )
+    writer.start()
+
+    flush_calls = 0
+    orig_flush = writer.log.flush
+
+    def _counting_flush() -> None:
+        nonlocal flush_calls
+        flush_calls += 1
+        orig_flush()
+
+    monkeypatch.setattr(writer.log, "flush", _counting_flush)
+
+    # 300ms -> first flush (>250ms from 0); 320ms..500ms -> skipped; 600ms -> second flush
+    for ts in (300_000_000, 320_000_000, 500_000_000, 600_000_000):
+        t = LogTable(ts, "/")
+        t.put("Val", ts)
+        writer.put_table(t)
+
+    assert flush_calls == 2
+    writer.close()
+    assert flush_calls == 3
