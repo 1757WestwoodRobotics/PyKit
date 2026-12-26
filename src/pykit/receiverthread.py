@@ -144,7 +144,7 @@ class ReceiverThread:
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 print(f"[ReceiverThread] {name}.end failed: {exc}")
 
-    def shutdown_and_join(self, timeout: float = 2.0) -> None:
+    def shutdown_and_join(self, timeout: float | None = 2.0) -> None:
         """Signals shutdown, drains remaining queued frames, and joins the worker thread."""
         if self._thread is None:
             return

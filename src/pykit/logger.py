@@ -462,7 +462,7 @@ class Logger:
 
             if cls._receiver_thread is not None:
                 try:
-                    cls._receiver_thread.shutdown_and_join()
+                    cls._receiver_thread.shutdown_and_join(timeout=None)
                 finally:
                     cls._receiver_thread = None
         finally:
