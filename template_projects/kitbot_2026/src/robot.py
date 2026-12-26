@@ -3,6 +3,7 @@
 import os
 from typing import Optional
 from commands2 import Command, CommandScheduler
+from pykit.logfileutil import LogFileUtil
 from pykit.loggedrobot import LoggedRobot
 from pykit.logger import Logger
 from pykit.networktables.nt4publisher import NT4Publisher
@@ -56,7 +57,9 @@ class KitBot2026(LoggedRobot):
                 log_path = os.path.abspath(os.environ["LOG_PATH"])
                 print(f"Starting log from {log_path}")
                 Logger.set_replay_source(WPILOGReader(log_path))
-                Logger.add_data_receiver(WPILOGWriter(log_path[:-7] + "_sim.wpilog"))
+                Logger.add_data_receiver(
+                    WPILOGWriter(LogFileUtil.add_path_suffix(log_path, "_sim"))
+                )
 
         Logger.start()
 
