@@ -527,3 +527,68 @@ def test_logger_set_tunable_prefix_and_metrics():
     assert Logger.tunable_prefix == "/Custom"
     assert "/RealOutputs/Logger/TunableInputsMS" in Logger.entry.data
     Logger.end()
+
+
+def test_tunable_table_empty_struct_array_on_tune_and_immutable_tune_guard():
+    nt_inst = ntcore.NetworkTableInstance.create()
+    try:
+        live_backend = LoggedTunableBackend(nt_inst, "/Tunables")
+        live_backend.register()
+
+        sub = tunables.get_table("Sub")
+        live_gain = sub.add_double("gain", 1.0)
+        live_imm = sub.add_double("imm", 2.0, robust=True, mutable=False)
+        live_pts = sub.add(
+            "pts",
+            [Translation2d(1.0, 2.0)],
+            element_type=Translation2d,
+        )
+        assert live_gain.get() == 1.0
+        assert live_imm.get() == 2.0
+
+        live_backend.start(False)
+
+        # Immutable robust tunable must ignore /tune writes
+        pub_imm_tune = nt_inst.get_double_topic("/Tunables/Sub/imm/tune").publish()
+        pub_imm_tune.set(99.0)
+        pub_pts = nt_inst.get_raw_topic("/Tunables/Sub/pts").publish(
+            "struct:" + wpistruct.get_type_name(Translation2d) + "[]"
+        )
+        pub_pts.set(b"")
+        nt_inst.flush_local()
+
+        cycle1 = LogTable(1_000_000_000, "/")
+        live_backend.update_inputs(
+            cycle1.get_subtable(LoggedTunableBackend.LOG_TABLE_NAME)
+        )
+        assert live_imm.get() == 2.0
+        assert live_pts.get() == []
+        tuned = cycle1.get_subtable(
+            LoggedTunableBackend.LOG_TABLE_NAME
+        ).get_string_array(LoggedTunableBackend.TUNED_PATHS_KEY, [])
+        assert "/Sub/imm" not in tuned
+        assert "/Sub/pts" in tuned
+        live_backend.close()
+
+        # Replay empty struct array via TunableTable must clear and fire on_tune
+        tunables.TunableRegistry.reset()
+        replay_backend = LoggedTunableBackend(nt_inst, "/Tunables")
+        replay_backend.register()
+        replay_backend.start(True)
+
+        hits: list[object] = []
+        rep_sub = tunables.get_table("Sub")
+        rep_pts = rep_sub.add(
+            "pts",
+            [Translation2d(1.0, 2.0)],
+            element_type=Translation2d,
+            on_tune=hits.append,
+        )
+        replay_backend.update_inputs(
+            cycle1.get_subtable(LoggedTunableBackend.LOG_TABLE_NAME)
+        )
+        assert rep_pts.get() == []
+        assert hits == [[]]
+        replay_backend.close()
+    finally:
+        ntcore.NetworkTableInstance.destroy(nt_inst)

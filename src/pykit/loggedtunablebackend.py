@@ -16,7 +16,9 @@ from wpiutil import wpistruct
 from pykit.logtable import LogTable
 from pykit.logvalue import LogValue
 
-_TRACKED_BY_PATH: dict[str, tuple[weakref.ref[Any] | None, Any | None]] = {}
+_TRACKED_BY_PATH: dict[
+    str, tuple[weakref.ref[Any] | None, Any | None, Callable[[Any], None] | None]
+] = {}
 _STRUCT_CLASSES_BY_NAME: dict[str, type[Any]] = {}
 _HOOK_STATE = {"installed": False}
 
@@ -38,16 +40,19 @@ def _to_log_key(normalized_path: str) -> str:
     return normalized_path[1:] if normalized_path.startswith("/") else normalized_path
 
 
-def _store_tracked_tunable(path: str, obj: Any) -> None:
+def _store_tracked_tunable(
+    path: str, obj: Any, on_tune: Callable[[Any], None] | None = None
+) -> None:
     if obj is None:
         return
     norm = _normalize_tunable_path(path)
+    cb = on_tune if callable(on_tune) else None
     try:
         ref: weakref.ref[Any] = weakref.ref(obj)
-        _TRACKED_BY_PATH[norm] = (ref, None)
+        _TRACKED_BY_PATH[norm] = (ref, None, cb)
     except TypeError:
         # Keep non-weakrefable ComplexTunable instances directly until removed/reset.
-        _TRACKED_BY_PATH[norm] = (None, obj)
+        _TRACKED_BY_PATH[norm] = (None, obj, cb)
 
 
 def _remove_tracked_prefix(path: str) -> None:
@@ -58,21 +63,28 @@ def _remove_tracked_prefix(path: str) -> None:
         del _TRACKED_BY_PATH[key]
 
 
-def _get_tracked_tunable_for_path(normalized_path: str) -> Any | None:
+def _get_tracked_entry_for_path(
+    normalized_path: str,
+) -> tuple[Any, Callable[[Any], None] | None] | None:
     cur = normalized_path
     while cur:
         entry = _TRACKED_BY_PATH.get(cur)
         if entry is not None:
-            ref, strong = entry
+            ref, strong, on_tune = entry
             obj = ref() if ref is not None else strong
             if obj is not None:
-                return obj
+                return obj, on_tune
             _TRACKED_BY_PATH.pop(cur, None)
         idx = cur.rfind("/")
         if idx <= 0:
             break
         cur = cur[:idx]
     return None
+
+
+def _get_tracked_tunable_for_path(normalized_path: str) -> Any | None:
+    entry = _get_tracked_entry_for_path(normalized_path)
+    return entry[0] if entry is not None else None
 
 
 def _clear_tracked_tunables() -> None:
@@ -83,7 +95,19 @@ def _wrap_tunable_adder(fn: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(fn)
     def _wrapped(name: str, *args: Any, **kwargs: Any) -> Any:
         result = fn(name, *args, **kwargs)
-        _store_tracked_tunable(name, result)
+        _store_tracked_tunable(name, result, kwargs.get("on_tune"))
+        return result
+
+    return _wrapped
+
+
+def _wrap_table_adder(fn: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(fn)
+    def _wrapped(self: Any, name: str, *args: Any, **kwargs: Any) -> Any:
+        result = fn(self, name, *args, **kwargs)
+        base = self.get_path()
+        full_name = f"{base}/{name}" if base else name
+        _store_tracked_tunable(full_name, result, kwargs.get("on_tune"))
         return result
 
     return _wrapped
@@ -100,11 +124,35 @@ def _wrap_tunable_publish(fn: Callable[..., Any]) -> Callable[..., Any]:
     return _wrapped
 
 
+def _wrap_table_publish(fn: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(fn)
+    def _wrapped(self: Any, name: str, value: Any, *args: Any, **kwargs: Any) -> Any:
+        ok = fn(self, name, value, *args, **kwargs)
+        if ok:
+            base = self.get_path()
+            full_name = f"{base}/{name}" if base else name
+            _store_tracked_tunable(full_name, value)
+        return ok
+
+    return _wrapped
+
+
 def _wrap_tunable_remove(fn: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(fn)
     def _wrapped(name: str, *args: Any, **kwargs: Any) -> Any:
         _remove_tracked_prefix(name)
         return fn(name, *args, **kwargs)
+
+    return _wrapped
+
+
+def _wrap_table_remove(fn: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(fn)
+    def _wrapped(self: Any, name: str, *args: Any, **kwargs: Any) -> Any:
+        base = self.get_path()
+        full_name = f"{base}/{name}" if base else name
+        _remove_tracked_prefix(full_name)
+        return fn(self, name, *args, **kwargs)
 
     return _wrapped
 
@@ -150,6 +198,24 @@ def install_tunables_hooks() -> None:
         tunables.publish = _wrap_tunable_publish(tunables.publish)
     if hasattr(tunables, "remove"):
         tunables.remove = _wrap_tunable_remove(tunables.remove)
+
+    table_cls = getattr(tunables, "TunableTable", None)
+    if table_cls is not None:
+        for attr in (
+            "add",
+            "add_boolean",
+            "add_int",
+            "add_long",
+            "add_float",
+            "add_double",
+        ):
+            orig = getattr(table_cls, attr, None)
+            if orig is not None:
+                setattr(table_cls, attr, _wrap_table_adder(orig))
+        if hasattr(table_cls, "publish"):
+            table_cls.publish = _wrap_table_publish(table_cls.publish)
+        if hasattr(table_cls, "remove"):
+            table_cls.remove = _wrap_table_remove(table_cls.remove)
 
     try:
         tunables.TunableRegistry.remove = staticmethod(  # type: ignore[method-assign]
@@ -315,7 +381,11 @@ class LoggedTunableBackend:
             elif rel.endswith("/tune"):
                 base = rel[:-5]
                 if base:
-                    result = (base, True)
+                    val_props = _decode_props(
+                        self._inst.get_topic(nt_name[:-5] + "/value").get_properties()
+                    )
+                    if val_props.get("mutable") is not False:
+                        result = (base, True)
             elif rel.endswith("/value"):
                 tune_topic = self._inst.get_topic(nt_name[:-6] + "/tune")
                 val_props = _decode_props(
@@ -672,12 +742,16 @@ class LoggedTunableBackend:
             return False
         if not raw_bytes:
             if is_array:
-                obj = _get_tracked_tunable_for_path(norm_path)
+                entry = _get_tracked_entry_for_path(norm_path)
                 uid = self._mock.get_uid(norm_path)
-                if obj is not None and hasattr(obj, "set") and uid is not None:
-                    obj.set([])
-                    tunables.TunableRegistry.record_tune_applied(uid)
-                    return True
+                if entry is not None and uid is not None:
+                    obj, on_tune = entry
+                    if hasattr(obj, "set"):
+                        obj.set([])
+                        tunables.TunableRegistry.record_tune_applied(uid)
+                        if on_tune is not None:
+                            on_tune([])
+                        return True
             tunables.TunableRegistry.report_warning(
                 f"PyKit tunable '{norm_path}': empty struct payload skipped"
             )
