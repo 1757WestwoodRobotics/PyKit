@@ -1,6 +1,7 @@
 import dataclasses
 import enum
 import inspect
+import re
 from types import NoneType, UnionType
 import typing
 import weakref
@@ -33,12 +34,32 @@ class AutoLogInputManager:
         return cls.logged_classes
 
 
+_TEMPLATE_FIELD_RE = re.compile(r"\{([^{}]+)\}")
+
+
+def _default_output_key(declaring_cls: typing.Type, member_name: str) -> str:
+    stem = (
+        member_name[4:]
+        if member_name.startswith("get_") and len(member_name) > 4
+        else member_name
+    )
+    if "_" in stem:
+        formatted = "".join(
+            part[:1].upper() + part[1:] for part in stem.split("_") if part
+        )
+    else:
+        formatted = stem[:1].upper() + stem[1:] if stem else member_name
+    return f"{declaring_cls.__name__}/{formatted or member_name}"
+
+
 class MemberSpec:
     __slots__ = (
         "name",
         "is_method",
+        "is_static",
         "log_type",
         "key",
+        "has_template",
         "custom_type",
         "unit",
         "unbound_callable",
@@ -53,11 +74,14 @@ class MemberSpec:
         custom_type: str,
         unit: typing.Optional[str],
         unbound_callable: typing.Any = None,
+        is_static: bool = False,
     ):
         self.name = name
         self.is_method = is_method
+        self.is_static = is_static
         self.log_type = log_type
         self.key = key.lstrip("/")
+        self.has_template = "{" in self.key and "}" in self.key
         self.custom_type = custom_type
         self.unit = unit
         self.unbound_callable = unbound_callable
@@ -120,19 +144,24 @@ class AutoLogOutputManager:
         key: str = "",
         custom_type: str = "",
         unit: typing.Optional[str] = None,
+        *,
+        is_static: bool = False,
+        unbound_callable: typing.Any = None,
     ) -> None:
         if class_type not in cls.logged_members:
             cls.logged_members[class_type] = []
 
-        unbound = getattr(class_type, member_name, None) if is_method else None
+        if unbound_callable is None and is_method and not is_static:
+            unbound_callable = getattr(class_type, member_name, None)
         member_spec = MemberSpec(
             member_name,
             is_method,
             log_type,
-            key or member_name,
+            key or _default_output_key(class_type, member_name),
             custom_type,
             unit,
-            unbound,
+            unbound_callable,
+            is_static=is_static,
         )
         cls.logged_members[class_type].append(member_spec)
 
@@ -151,7 +180,13 @@ class AutoLogOutputManager:
             return
 
         for member_spec in members:
-            if member_spec.is_method:
+            if member_spec.is_static:
+                value = (
+                    member_spec.unbound_callable()
+                    if member_spec.unbound_callable is not None
+                    else getattr(instance, member_spec.name)()
+                )
+            elif member_spec.is_method:
                 if (
                     matched_class is class_type
                     and member_spec.unbound_callable is not None
@@ -164,12 +199,17 @@ class AutoLogOutputManager:
 
             if (
                 not member_spec.is_method
+                and not member_spec.is_static
                 and callable(value)
                 and not isinstance(value, type)
             ):
                 value = value()
 
             key = member_spec.key
+            if member_spec.has_template:
+                key = _TEMPLATE_FIELD_RE.sub(
+                    lambda m: str(getattr(instance, m.group(1), "")), key
+                ).lstrip("/")
 
             if member_spec.log_type is not None:
                 if value is not None:
@@ -189,49 +229,109 @@ class AutoLogOutputManager:
                 )
 
 
+_MemberT = typing.TypeVar("_MemberT")
+
+
+@typing.overload
+def autolog_output(key: _MemberT, /) -> _MemberT: ...
+
+
+@typing.overload
 def autolog_output(
-    key: str,
+    key: str = "",
     log_type: typing.Optional[LogValue.LoggableType] = None,
     custom_type: str = "",
     unit: typing.Optional[str] = None,
-):
-    """Decorator marking a getter method or field for automatic output logging."""
+) -> typing.Callable[[_MemberT], _MemberT]: ...
 
-    def decorator(member: typing.Any):
+
+def autolog_output(
+    key: typing.Any = "",
+    log_type: typing.Optional[LogValue.LoggableType] = None,
+    custom_type: str = "",
+    unit: typing.Optional[str] = None,
+) -> typing.Any:
+    """Decorator marking a getter method, property, staticmethod, or field for automatic output logging."""
+
+    resolved_key = key if isinstance(key, str) else ""
+
+    def decorator(member: typing.Any) -> typing.Any:
         is_prop = isinstance(member, property)
-        target = member.fget if is_prop and member.fget is not None else member
+        is_static = isinstance(member, staticmethod)
+        is_cls = isinstance(member, classmethod)
+        if is_prop and member.fget is not None:
+            target = member.fget
+        elif is_static or is_cls:
+            target = member.__func__
+        else:
+            target = member
         typing.cast(_HasAutoLogInfo, target)._autolog_output_info = {
-            "is_method": False if is_prop else inspect.isfunction(member),
+            "is_method": (
+                False
+                if (is_prop or is_static or is_cls)
+                else inspect.isfunction(member)
+            ),
+            "is_static": is_static,
             "log_type": log_type,
             "custom_type": custom_type,
-            "key": key,
+            "key": resolved_key,
             "unit": unit,
         }
         return member
 
+    if not isinstance(key, str):
+        return decorator(key)
+
     return decorator
+
+
+def _find_declaring_class(cls: typing.Type, member_name: str) -> typing.Type:
+    for base in cls.__mro__:
+        if member_name in base.__dict__:
+            return base
+    return cls
 
 
 def autologgable_output(cls):
     """Class decorator registering a class for automatic output logging."""
     for name in dir(cls):
-        member = getattr(cls, name)
-        info = getattr(member, "_autolog_output_info", None)
-        is_prop = False
-        if info is None and isinstance(member, property) and member.fget is not None:
-            info = getattr(member.fget, "_autolog_output_info", None)
-            is_prop = True
+        raw_member = inspect.getattr_static(cls, name)
+        info = getattr(raw_member, "_autolog_output_info", None)
+        is_prop = isinstance(raw_member, property)
+        is_static = isinstance(raw_member, staticmethod)
+        is_cls = isinstance(raw_member, classmethod)
+        unbound_callable: typing.Any = None
+
+        if info is None:
+            if is_prop and raw_member.fget is not None:
+                info = getattr(raw_member.fget, "_autolog_output_info", None)
+            elif is_static or is_cls:
+                info = getattr(raw_member.__func__, "_autolog_output_info", None)
+
         if isinstance(info, dict):
+            declaring_cls = _find_declaring_class(cls, name)
+            raw_key = typing.cast(str, info.get("key") or "")
+            resolved_key = raw_key or _default_output_key(declaring_cls, name)
+            if is_static:
+                unbound_callable = raw_member.__func__
+            elif is_cls:
+                unbound_callable = getattr(cls, name)
             AutoLogOutputManager.register_member(
                 cls,
                 name,
-                False if is_prop else bool(info.get("is_method", False)),
+                (
+                    False
+                    if (is_prop or is_static or is_cls)
+                    else bool(info.get("is_method", False))
+                ),
                 typing.cast(
                     typing.Optional[LogValue.LoggableType], info.get("log_type")
                 ),
-                typing.cast(str, info.get("key", name)),
+                resolved_key,
                 typing.cast(str, info.get("custom_type", "")),
                 typing.cast(typing.Optional[str], info.get("unit")),
+                is_static=(is_static or is_cls),
+                unbound_callable=unbound_callable,
             )
 
     setattr(cls, "_do_autolog", True)

@@ -388,3 +388,48 @@ def test_autolog_int_logged_into_float_and_list_float_fields():
     assert dst.speed == 0.0 and isinstance(dst.speed, float)
     assert dst.gains == [0.0, 2.0]
     assert dst.opt_speed == 3.0 and isinstance(dst.opt_speed, float)
+
+
+def test_autolog_output_default_keys_template_and_staticmethod():
+    @autologgable_output
+    class ModuleOutput:
+        def __init__(self, name: str, value: float) -> None:
+            self.name = name
+            self.value = value
+
+        @autolog_output
+        def get_wheel_speed(self) -> float:
+            return self.value
+
+        @autolog_output(unit="meters")
+        @property
+        def position(self) -> float:
+            return self.value * 2.0
+
+        @autolog_output(key="Module/{name}/Active")
+        def is_active(self) -> bool:
+            return self.value > 0.0
+
+        @autolog_output(key="Module/StaticCount")
+        @staticmethod
+        def get_count() -> int:
+            return 4
+
+        @staticmethod
+        @autolog_output(key="Module/StaticBelow")
+        def get_below() -> int:
+            return 7
+
+    m0 = ModuleOutput("FL", 1.5)
+    m1 = ModuleOutput("FR", 0.0)
+    root = LogTable(1_000_000, "/")
+    table = root.get_subtable("RealOutputs")
+    AutoLogOutputManager.publish_all(table, [m0, m1])
+
+    assert table.get_double("ModuleOutput/WheelSpeed", 0.0) == 0.0
+    assert table.get_double("ModuleOutput/Position", 0.0) == 0.0
+    assert root.get_all(False)["/RealOutputs/ModuleOutput/Position"].unit == "meters"
+    assert table.get_boolean("Module/FL/Active", False) is True
+    assert table.get_boolean("Module/FR/Active", True) is False
+    assert table.get_integer("Module/StaticCount", 0) == 4
+    assert table.get_integer("Module/StaticBelow", 0) == 7
