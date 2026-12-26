@@ -2,9 +2,11 @@ import atexit
 import gc
 import inspect
 import os
+import queue
+import subprocess
 import sys
 import threading
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
 from wpilib import RobotBase, RobotController, Timer, deployinfo
 import ntcore
@@ -75,6 +77,104 @@ class _ConsoleRecorder:
         return getattr(self.orig, name)
 
 
+class _ConsoleSourceProtocol(Protocol):
+    def get_new_data(self) -> str: ...
+    def get_fault(self) -> bool: ...
+    def close(self) -> None: ...
+
+
+class _SystemcoreConsoleSource:
+    """Reads native + Python stdout/stderr from systemd journalctl on SystemCore."""
+
+    _COMMAND = [
+        "/bin/bash",
+        "-c",
+        "exec journalctl -f -u robot.service -n all -o cat "
+        "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value robot.service)",
+    ]
+
+    def __init__(self, alert: Alert) -> None:
+        self._alert = alert
+        self._queue: queue.Queue[str] = queue.Queue(maxsize=100)
+        self._stop_event = threading.Event()
+        self._failed_fault = False
+        self._proc: subprocess.Popen[str] | None = None
+        self._thread = threading.Thread(
+            target=self._run, name="PyKit_SystemcoreConsoleSource", daemon=True
+        )
+        self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            # pylint: disable-next=consider-using-with
+            self._proc = subprocess.Popen(
+                self._COMMAND,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                errors="replace",
+            )
+        except OSError:
+            print("[PyKit] Failed to launch console capture process, disabling.")
+            self._failed_fault = True
+            self._alert.set(True)
+            return
+
+        assert self._proc.stdout is not None
+        try:
+            for line in self._proc.stdout:
+                if self._stop_event.is_set():
+                    break
+                text = line.rstrip("\r\n")
+                while not self._stop_event.is_set():
+                    try:
+                        self._queue.put(text, timeout=0.05)
+                        break
+                    except queue.Full:
+                        continue
+        except (OSError, ValueError):
+            if not self._stop_event.is_set():
+                print("[PyKit] Failed to read from console capture process, disabling.")
+                self._failed_fault = True
+                self._alert.set(True)
+        finally:
+            self._terminate_proc()
+
+    def _terminate_proc(self) -> None:
+        proc = self._proc
+        if proc is None:
+            return
+        try:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        except (OSError, ValueError):
+            pass
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+
+    def get_new_data(self) -> str:
+        """Drains buffered journalctl lines captured since the last cycle."""
+        lines: list[str] = []
+        while True:
+            try:
+                lines.append(self._queue.get_nowait())
+            except queue.Empty:
+                break
+        return "\n".join(lines)
+
+    def get_fault(self) -> bool:
+        """Returns True if launching or reading journalctl failed."""
+        return self._failed_fault
+
+    def close(self) -> None:
+        """Stops the background journalctl reader and terminates the child process."""
+        self._stop_event.set()
+        self._terminate_proc()
+        self._thread.join(timeout=0.5)
+
+
 class Logger:
     """Central manager for recording and replaying robot telemetry in nanoseconds."""
 
@@ -95,6 +195,13 @@ class Logger:
     _console_wrapped: bool = False
     _console_stdout: _ConsoleRecorder | None = None
     _console_stderr: _ConsoleRecorder | None = None
+    _console_source: _ConsoleSourceProtocol | None = None
+    _systemcore_console_alert = Alert(
+        "PyKit",
+        "systemcore-console-failed",
+        "Failed to capture console data to PyKit log.",
+        Alert.Level.MEDIUM,
+    )
 
     data_receivers: list[LogDataReceiver] = []
     tunable_backend: LoggedTunableBackend | None = None
@@ -128,6 +235,11 @@ class Logger:
             """Disables verifying that `LoggedRobot` or `LoggedOpModeRobot` is used."""
             Logger.check_robot_base = False
 
+        @staticmethod
+        def set_console_source(console_source: _ConsoleSourceProtocol | None) -> None:
+            """Sets a custom console capture source (matching AdvantageKit)."""
+            Logger._console_source = console_source
+
     @classmethod
     def reset(cls) -> None:
         """Resets registered receivers, inputs, metadata, and flags (for tests)."""
@@ -151,6 +263,10 @@ class Logger:
         cls._last_receiver_queue_warning_ns = -(10**18)
         cls._receiver_queue_alert.set(False)
         cls._receiver_queue_warning_alert.set(False)
+        cls._systemcore_console_alert.set(False)
+        if cls._console_source is not None:
+            cls._console_source.close()
+            cls._console_source = None
         cls.check_robot_base = True
         cls.check_console = True
         cls.robot_base_prefix = "LoggedRobot"
@@ -391,7 +507,6 @@ class Logger:
                 "detail",
                 "Number of Python garbage collection cycles that occurred during the loop cycle.",
             )
-
             if cls.check_console:
                 cls.output_table.set_metadata("Console", "clearEmpty", True)
                 cls.output_table.set_metadata(
@@ -400,17 +515,22 @@ class Logger:
                     "Standard output (sys.stdout), standard error (sys.stderr), "
                     "and captured console output from the robot program.",
                 )
-                if not cls._console_wrapped:
-                    try:
-                        cls._orig_stdout = sys.stdout
-                        cls._orig_stderr = sys.stderr
-                        cls._console_stdout = _ConsoleRecorder(cls._orig_stdout)
-                        cls._console_stderr = _ConsoleRecorder(cls._orig_stderr)
-                        sys.stdout = cls._console_stdout
-                        sys.stderr = cls._console_stderr
-                        cls._console_wrapped = True
-                    except (AttributeError, RuntimeError, TypeError):
-                        pass
+                if not cls._console_wrapped and cls._console_source is None:
+                    if RobotBase.is_real():
+                        cls._console_source = _SystemcoreConsoleSource(
+                            cls._systemcore_console_alert
+                        )
+                    else:
+                        try:
+                            cls._orig_stdout = sys.stdout
+                            cls._orig_stderr = sys.stderr
+                            cls._console_stdout = _ConsoleRecorder(cls._orig_stdout)
+                            cls._console_stderr = _ConsoleRecorder(cls._orig_stderr)
+                            sys.stdout = cls._console_stdout
+                            sys.stderr = cls._console_stderr
+                            cls._console_wrapped = True
+                        except (AttributeError, RuntimeError, TypeError):
+                            pass
 
             cls._receiver_thread = ReceiverThread(cls.data_receivers)
             cls._receiver_thread.start()
@@ -437,6 +557,12 @@ class Logger:
         cls.running = False
 
         try:
+            if cls._console_source is not None:
+                try:
+                    cls._console_source.close()
+                except OSError:
+                    pass
+                cls._console_source = None
             if cls._console_wrapped:
                 try:
                     if cls._orig_stdout is not None:
@@ -581,9 +707,21 @@ class Logger:
 
         console_start = RobotController.get_monotonic_time()
         if cls.check_console:
-            out_chunk = cls._console_stdout.drain() if cls._console_stdout else ""
-            err_chunk = cls._console_stderr.drain() if cls._console_stderr else ""
-            combined = out_chunk + err_chunk + (extra_console_data or "")
+            if cls._console_source is not None:
+                source_data = cls._console_source.get_new_data()
+                cls._console_fault = bool(cls._console_source.get_fault())
+                if (
+                    source_data
+                    and extra_console_data
+                    and not source_data.endswith("\n")
+                ):
+                    combined = f"{source_data}\n{extra_console_data}"
+                else:
+                    combined = source_data + (extra_console_data or "")
+            else:
+                out_chunk = cls._console_stdout.drain() if cls._console_stdout else ""
+                err_chunk = cls._console_stderr.drain() if cls._console_stderr else ""
+                combined = out_chunk + err_chunk + (extra_console_data or "")
             cls.record_output("Console", combined.strip())
         elif extra_console_data:
             cls.record_output("Console", extra_console_data.strip())

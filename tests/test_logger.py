@@ -581,3 +581,104 @@ def test_logger_run_every_n_and_fault_getters():
     assert Logger.get_receiver_queue_fault() is False
     assert Logger.get_console_fault() is False
     _reset_logger()
+
+
+def test_logger_custom_and_systemcore_console_source(monkeypatch):
+    _reset_logger()
+    Logger.AdvancedHooks.disable_robot_base_check()
+
+    class _FakeSource:
+        def __init__(self) -> None:
+            self.closed = False
+            self.fault = False
+
+        def get_new_data(self) -> str:
+            return "native line\n"
+
+        def get_fault(self) -> bool:
+            return self.fault
+
+        def close(self) -> None:
+            self.closed = True
+
+    src = _FakeSource()
+    Logger.AdvancedHooks.set_console_source(src)
+    Logger.start()
+    src.fault = True
+    Logger.periodic_after_user()
+    assert Logger.output_table.get_string("Console", "") == "native line"
+    assert Logger.get_console_fault() is True
+    Logger.end()
+    assert src.closed is True
+    _reset_logger()
+
+    # On real hardware with failing journalctl launch, Systemcore source trips fault cleanly
+    Logger.AdvancedHooks.disable_robot_base_check()
+    monkeypatch.setattr(RobotBase, "is_real", staticmethod(lambda: True))
+    monkeypatch.setattr(
+        "pykit.logger.subprocess.Popen",
+        lambda *_a, **_kw: (_ for _ in ()).throw(OSError("no journalctl")),
+    )
+    Logger.start()
+    assert Logger._console_source is not None  # pylint: disable=protected-access
+    Logger._console_source._thread.join(timeout=1.0)  # pylint: disable=protected-access
+    Logger.periodic_after_user()
+    assert Logger.get_console_fault() is True
+    _reset_logger()
+
+    # Closing stdout while _SystemcoreConsoleSource._run iterates must not fault or crash
+    from pykit.logger import (  # pylint: disable=import-outside-toplevel
+        _SystemcoreConsoleSource,
+    )
+
+    assert _SystemcoreConsoleSource._COMMAND[
+        2
+    ].startswith(  # pylint: disable=protected-access
+        "exec journalctl "
+    )
+
+    class _ClosedPipe:
+        def __init__(self) -> None:
+            self.closed = threading.Event()
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            self.closed.wait(timeout=1.0)
+            raise ValueError("I/O operation on closed file")
+
+        def close(self) -> None:
+            self.closed.set()
+            raise ValueError("already closed")
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.stdout = _ClosedPipe()
+
+        def terminate(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "pykit.logger.subprocess.Popen",
+        lambda *_a, **_kw: _FakeProc(),
+    )
+    Logger.AdvancedHooks.disable_robot_base_check()
+    Logger.start()
+    src_obj = Logger._console_source  # pylint: disable=protected-access
+    assert src_obj is not None
+    src_obj.close()
+    assert src_obj.get_fault() is False
+    _reset_logger()
+
+    # Extra console data is newline-separated from source_data without trailing newline
+    class _NoNewlineSource(_FakeSource):
+        def get_new_data(self) -> str:
+            return "journal line"
+
+    Logger.AdvancedHooks.disable_robot_base_check()
+    Logger.AdvancedHooks.set_console_source(_NoNewlineSource())
+    Logger.start()
+    Logger.periodic_after_user(extra_console_data="extra line")
+    assert Logger.output_table.get_string("Console", "") == "journal line\nextra line"
+    _reset_logger()
