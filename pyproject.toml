@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "robotpy-pykit"
-version = "2027.0.0b1"
+version = "2027.1.0b1"
 description = "A logging, telemetry, and replay framework for FRC robots running python"
 readme = "README.md"
 authors = [{ name = "Luke Maxwell", email = "luke@whsrobotics.org" }]
