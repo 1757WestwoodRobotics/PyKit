@@ -682,3 +682,27 @@ def test_logger_custom_and_systemcore_console_source(monkeypatch):
     Logger.periodic_after_user(extra_console_data="extra line")
     assert Logger.output_table.get_string("Console", "") == "journal line\nextra line"
     _reset_logger()
+
+    # close() before Popen runs must skip launching the subprocess entirely
+    popen_calls = 0
+
+    def _counting_popen(*_a, **_kw):
+        nonlocal popen_calls
+        popen_calls += 1
+        return _FakeProc()
+
+    monkeypatch.setattr("pykit.logger.subprocess.Popen", _counting_popen)
+    src_obj = _SystemcoreConsoleSource.__new__(_SystemcoreConsoleSource)
+    src_obj._alert = (
+        Logger._systemcore_console_alert
+    )  # pylint: disable=protected-access
+    src_obj._queue = __import__("queue").Queue(
+        maxsize=100
+    )  # pylint: disable=protected-access
+    src_obj._stop_event = threading.Event()  # pylint: disable=protected-access
+    src_obj._stop_event.set()  # pylint: disable=protected-access
+    src_obj._proc_lock = threading.Lock()  # pylint: disable=protected-access
+    src_obj._failed_fault = False  # pylint: disable=protected-access
+    src_obj._proc = None  # pylint: disable=protected-access
+    src_obj._run()
+    assert popen_calls == 0

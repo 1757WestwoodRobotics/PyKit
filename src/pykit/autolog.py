@@ -293,7 +293,6 @@ def autolog_output(
                 if (is_prop or is_static or is_cls)
                 else inspect.isfunction(member)
             ),
-            "is_static": is_static,
             "log_type": log_type,
             "custom_type": custom_type,
             "key": resolved_key,

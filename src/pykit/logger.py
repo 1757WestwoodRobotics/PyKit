@@ -97,6 +97,7 @@ class _SystemcoreConsoleSource:
         self._alert = alert
         self._queue: queue.Queue[str] = queue.Queue(maxsize=100)
         self._stop_event = threading.Event()
+        self._proc_lock = threading.Lock()
         self._failed_fault = False
         self._proc: subprocess.Popen[str] | None = None
         self._thread = threading.Thread(
@@ -105,24 +106,28 @@ class _SystemcoreConsoleSource:
         self._thread.start()
 
     def _run(self) -> None:
-        try:
-            # pylint: disable-next=consider-using-with
-            self._proc = subprocess.Popen(
-                self._COMMAND,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                errors="replace",
-            )
-        except OSError:
-            print("[PyKit] Failed to launch console capture process, disabling.")
-            self._failed_fault = True
-            self._alert.set(True)
-            return
+        with self._proc_lock:
+            if self._stop_event.is_set():
+                return
+            try:
+                # pylint: disable-next=consider-using-with
+                self._proc = subprocess.Popen(
+                    self._COMMAND,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    errors="replace",
+                )
+            except OSError:
+                print("[PyKit] Failed to launch console capture process, disabling.")
+                self._failed_fault = True
+                self._alert.set(True)
+                return
+            proc = self._proc
 
-        assert self._proc.stdout is not None
+        assert proc.stdout is not None
         try:
-            for line in self._proc.stdout:
+            for line in proc.stdout:
                 if self._stop_event.is_set():
                     break
                 text = line.rstrip("\r\n")
@@ -141,18 +146,19 @@ class _SystemcoreConsoleSource:
             self._terminate_proc()
 
     def _terminate_proc(self) -> None:
-        proc = self._proc
-        if proc is None:
-            return
-        try:
-            if proc.stdout is not None:
-                proc.stdout.close()
-        except (OSError, ValueError):
-            pass
-        try:
-            proc.terminate()
-        except OSError:
-            pass
+        with self._proc_lock:
+            proc = self._proc
+            if proc is None:
+                return
+            try:
+                if proc.stdout is not None:
+                    proc.stdout.close()
+            except (OSError, ValueError):
+                pass
+            try:
+                proc.terminate()
+            except OSError:
+                pass
 
     def get_new_data(self) -> str:
         """Drains buffered journalctl lines captured since the last cycle."""
