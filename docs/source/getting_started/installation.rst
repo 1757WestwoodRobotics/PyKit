@@ -71,7 +71,7 @@ Configure metadata, data receivers (or replay source), and call ``Logger.start()
            Logger.record_metadata("ProjectName", "MyRobot")
 
            log_path = os.environ.get("LOG_PATH")
-           if wpilib.RobotBase.isReal():
+           if wpilib.RobotBase.is_real():
                Logger.add_data_receiver(WPILOGWriter())
                Logger.add_data_receiver(NT4Publisher())
            elif log_path:

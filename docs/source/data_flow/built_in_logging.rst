@@ -8,12 +8,12 @@ Deterministic Timestamps
 
 ``Logger.start()`` synchronizes WPILib's Python time sources with PyKit's nanosecond clock:
 
-* :meth:`~pykit.logger.Logger.get_timestamp`
-* ``wpilib.RobotController.get_time()``
-* ``wpilib.Timer.get_timestamp()``
-* ``wpiutil.now()``
+* :meth:`~pykit.logger.Logger.get_timestamp` (integer **nanoseconds**)
+* ``wpilib.RobotController.get_time()`` (integer **nanoseconds**)
+* ``wpiutil.now()`` (integer **nanoseconds**)
+* ``wpilib.Timer.get_timestamp()`` (float **seconds**, derived from the same nanosecond clock)
 
-All of these return integer **nanoseconds** and replay deterministically from the ``/Timestamp`` column of the ``.wpilog`` file. For non-deterministic wall-clock measurements strictly inside IO classes (such as sensor latency checks), use ``wpilib.RobotController.get_monotonic_time()``.
+All of these replay deterministically from the ``/Timestamp`` column of the ``.wpilog`` / ``.wpilogxz`` file. For non-deterministic wall-clock measurements strictly inside IO classes (such as sensor latency checks), use ``wpilib.RobotController.get_monotonic_time()``.
 
 .. note::
 
@@ -22,7 +22,7 @@ All of these return integer **nanoseconds** and replay deterministically from th
 Driver Station
 --------------
 
-Under ``/DriverStation``, PyKit logs alliance/station mode, enabled/autonomous/test/estop state, match info, attached joysticks (up to ``DriverStationBackend.JOYSTICK_PORTS`` buttons, axes, and POVs), and touchpad data. ``RobotMode`` is recorded by enum ``.name``.
+Under ``/DriverStation``, PyKit logs alliance/station mode, enabled/autonomous/test/estop state, match info, attached joysticks (for ``DriverStationBackend.JOYSTICK_PORTS`` ports under ``Joystick0/``..``Joystick{N-1}/``, including buttons, axes, and POVs), and touchpad data. ``RobotMode`` is recorded by enum ``.name``.
 
 Tunables & Dashboard Inputs
 ---------------------------
@@ -37,7 +37,7 @@ WPILib ``wpiutil.Alert`` instances are collected automatically by :class:`~pykit
 Console Output
 --------------
 
-Standard output (``sys.stdout``) and standard error (``sys.stderr``) are captured from ``Logger.start()`` onward and logged under the ``Console`` key. Call :meth:`~pykit.logger.Logger.disable_console_capture` before ``Logger.start()`` to opt out.
+Console output is captured from ``Logger.start()`` onward and logged under the ``Console`` key (using ``_SystemcoreConsoleSource`` on real SystemCore hardware and wrapping ``sys.stdout`` / ``sys.stderr`` in simulation and replay). Call :meth:`~pykit.logger.Logger.disable_console_capture` before ``Logger.start()`` to opt out.
 
 Radio Status (VH-109)
 ---------------------

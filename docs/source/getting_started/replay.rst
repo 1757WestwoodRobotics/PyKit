@@ -23,7 +23,7 @@ During **replay**:
 Running Replay
 --------------
 
-Set ``LOG_PATH`` to an uncompressed ``.wpilog`` file recorded with nanosecond timestamps and start RobotPy simulation:
+Set ``LOG_PATH`` to a ``.wpilog`` or XZ-compressed ``.wpilogxz`` file recorded with nanosecond timestamps and start RobotPy simulation:
 
 .. code-block:: bash
 
@@ -33,4 +33,4 @@ Set ``LOG_PATH`` to an uncompressed ``.wpilog`` file recorded with nanosecond ti
 
    * Call ``self.set_use_timing(False)`` in replay mode so the loop executes without waiting for real-time 20 ms intervals.
    * Disable physics simulation extensions or GUI hooks in replay mode so simulated hardware does not conflict with replayed inputs.
-   * ``WPILOGReader`` currently reads uncompressed ``.wpilog`` files whose ``/Timestamp`` metadata specifies ``unit == "nanoseconds"``.
+   * ``WPILOGReader`` reads both uncompressed ``.wpilog`` and XZ-compressed ``.wpilogxz`` files whose ``/Timestamp`` metadata specifies ``unit == "nanoseconds"``.
