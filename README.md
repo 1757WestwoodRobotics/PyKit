@@ -9,7 +9,8 @@ See also
 - [WPILib Data Logging](https://docs.wpilib.org/en/stable/docs/software/telemetry/datalog.html) a simpler logging system
   included in WPILib
 
-Documentation and example projects coming soon!
+- **Documentation:** [pykit.readthedocs.io](https://pykit.readthedocs.io/en/latest/) ([Getting Started](https://pykit.readthedocs.io/en/latest/getting_started/index.html), [Data Flow](https://pykit.readthedocs.io/en/latest/data_flow/index.html), [API Reference](https://pykit.readthedocs.io/en/latest/api.html))
+- **2026 -> 2027 breaking changes:** [breaking_changes.html](https://pykit.readthedocs.io/en/latest/breaking_changes.html)
 
 Feedback, feature requests, and bug reports are welcome on
 the [issues](https://github.com/1757WestwoodRobotics/PyKit/issues) page. For non-public inquiries, please send a message
